@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>命运之门</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <section class="start-screen" id="start-screen">
+    <div class="start-screen-content">
+      <span class="start-kicker">ROGUELIKE CARD GAME</span>
+      <h1>命运之门</h1>
+      <p>穿过迷雾，构筑卡组，挑战命运尽头的守卫。</p>
+      <button id="start-game" type="button">开始游戏</button>
+    </div>
+  </section>
+
+  <section class="chapter-screen" id="chapter-screen" hidden>
+    <div class="chapter-screen-content">
+      <span class="chapter-kicker" id="chapter-cleared-title">CHAPTER 1 CLEARED</span>
+      <h1 id="chapter-start-title">Chapter 2 Start</h1>
+      <p id="chapter-start-message">命运之门再次开启，你的卡组与旅程将被完整继承。</p>
+      <button id="continue-chapter" type="button">Continue</button>
+    </div>
+  </section>
+
+  <main class="game" id="game-root" hidden>
+    <h1>命运之门</h1>
+    <div class="gold-display">金币：<span id="gold">200</span></div>
+
+    <button class="map-scroll-button" id="open-map-overlay" type="button" aria-label="查看冒险地图">
+      <span aria-hidden="true">📜</span>
+      <small>地图</small>
+    </button>
+
+    <button class="global-shop-button" id="open-global-shop" type="button" aria-label="打开全局商店">
+      <span aria-hidden="true">🏪</span>
+      <small>Shop</small>
+    </button>
+
+    <button class="help-button" id="open-help" type="button" aria-label="打开帮助">
+      <span aria-hidden="true">?</span>
+      <small>帮助</small>
+    </button>
+
+    <section id="battle-screen">
+      <section class="combatants">
+        <article class="character" id="player-character">
+          <h2>玩家 HP</h2>
+          <div class="hp"><span id="player-hp">50</span> <small>/ <span id="player-max-hp">50</span></small></div>
+          <div class="shield" id="shield-display" aria-label="玩家护盾">
+            <span class="shield-icon" aria-hidden="true">🛡️</span>
+            <span id="player-shield">0</span>
+          </div>
+          <div class="status-icon-bar" id="player-status-icons" aria-label="玩家状态"></div>
+        </article>
+
+        <article class="character" id="enemy-character">
+          <h2><span id="enemy-name">敌人</span> HP</h2>
+          <div class="hp"><span id="enemy-hp">30</span> <small>/ <span id="enemy-max-hp">30</span></small></div>
+          <div class="enemy-armor">护甲 <span id="enemy-armor">0</span></div>
+          <div class="enemy-intent" id="enemy-intent">Intent：观察中</div>
+        </article>
+      </section>
+
+      <div class="turn-display" id="turn-display">Turn 1</div>
+      <div class="energy-display">能量：<span id="energy">3</span> / <span id="energy-max">3</span></div>
+      <p id="message">准备战斗……</p>
+
+      <section class="hand-area" id="hand-area">
+        <h2>当前手牌</h2>
+        <div class="pile-status">
+          <span>卡组总数：<strong id="collection-count">50</strong></span>
+          <span>抽牌堆：<strong id="deck-count">50</strong></span>
+          <span>弃牌堆：<strong id="discard-count">0</strong></span>
+          <span>已耗尽区：<strong id="used-count">0</strong></span>
+        </div>
+        <div id="hand"></div>
+      </section>
+
+      <section class="epic-skill-area" id="epic-skill-area">
+        <div class="epic-skill-header">
+          <h2>史诗技能</h2>
+          <div class="god-power-summary">
+            <div class="god-power-card current">
+              <span>⚡ 神力</span>
+              <strong><b id="god-power">1</b> / <b id="god-power-max">1</b></strong>
+            </div>
+            <div class="god-power-card limit">
+              <span>✨ 神力上限</span>
+              <strong><b id="god-power-limit">1</b><small>（本轮回）</small></strong>
+            </div>
+          </div>
+        </div>
+        <div class="epic-skill-status-list" id="epic-skill-status-list"></div>
+        <div class="epic-skill-slots" id="epic-skill-slots"></div>
+      </section>
+
+      <button id="end-turn" type="button">结束回合</button>
+
+      <section class="reward-panel" id="reward-panel" hidden>
+        <h2>战斗胜利</h2>
+        <p id="reward-message">选择一张卡牌加入你的卡组</p>
+        <div class="reward-options" id="reward-options"></div>
+        <button id="continue-battle" type="button" hidden>返回地图</button>
+      </section>
+    </section>
+
+    <section class="map-panel" id="map-panel" hidden>
+      <h2 id="map-title">选择下一节点</h2>
+      <p id="map-message">前方出现了三条道路。</p>
+      <div class="adventure-map" id="map-board">
+        <div class="map-compass" aria-hidden="true">✦</div>
+        <svg class="map-fog" id="map-fog" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <svg class="map-connections" id="map-connections" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="map-options" id="map-options"></div>
+      </div>
+      <div class="map-legend" aria-label="地图图例">
+        <span><i class="legend-dot current"></i>当前可选</span>
+        <span><i class="legend-dot locked"></i>尚未揭露</span>
+        <span><i class="legend-dot completed">✓</i>已完成</span>
+      </div>
+    </section>
+
+    <section class="shop-panel" id="shop-panel" role="dialog" aria-modal="true" aria-labelledby="shop-title" hidden>
+      <div class="shop-overlay-card">
+        <button class="shop-close-button" id="leave-shop" type="button" aria-label="关闭商店">×</button>
+        <h2 id="shop-title">云游商人</h2>
+        <p id="shop-message">购买卡牌，或整理你的卡组。</p>
+
+        <div class="deck-overload-panel" id="deck-overload-panel" hidden>
+          <h3>Deck Overloaded / 卡组过载</h3>
+          <p>当前数量：<strong id="deck-overload-count">0</strong> / 50</p>
+          <p>必须减少至50张或以下才能进入战斗。</p>
+          <button id="manage-overloaded-deck" type="button">进入商店整理</button>
+        </div>
+
+        <div class="shop-section">
+          <h3>购买卡牌</h3>
+          <div class="shop-options" id="shop-options"></div>
+        </div>
+
+        <div class="shop-section epic-shop-section">
+          <h3>Epic Card</h3>
+          <div class="epic-shop-slot" id="epic-shop-slot"></div>
+        </div>
+
+        <div class="shop-section">
+          <h3>出售卡牌</h3>
+          <p class="sell-rates">普通卡 10 金币 · 稀有卡 50 金币</p>
+          <div class="sell-options" id="sell-options"></div>
+          <div class="sell-confirmation" id="sell-confirmation" hidden>
+            <p id="sell-confirmation-text"></p>
+            <div>
+              <button id="confirm-sell" type="button">确认出售</button>
+              <button id="cancel-sell" type="button">取消</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="pharmacy-panel" id="pharmacy-panel" hidden>
+      <h2>⚗️ 药坊</h2>
+      <p id="pharmacy-message">药师为你准备了两种药水。</p>
+      <div class="pharmacy-options" id="pharmacy-options"></div>
+      <button id="leave-pharmacy" type="button">跳过 / 离开药坊</button>
+    </section>
+
+    <section class="arcane-panel" id="arcane-panel" hidden>
+      <h2>✦ 秘术台 <small>Arcane Table</small></h2>
+      <p id="arcane-message">符文正在低语。选择一种卡牌进化方式。</p>
+      <div class="arcane-actions" id="arcane-actions">
+        <button id="arcane-upgrade" type="button">升华 <span>40金币 · 单卡效果 +3</span></button>
+        <button id="arcane-reforge" type="button">重构 <span>3张同类普通卡 → 1张稀有卡</span></button>
+      </div>
+      <div class="arcane-content" id="arcane-content"></div>
+      <button id="leave-arcane" type="button">跳过 / 离开秘术台</button>
+    </section>
+
+    <section class="boss-victory-panel" id="boss-victory-panel" hidden>
+      <div class="boss-victory-icon">🏆</div>
+      <h2>通关胜利</h2>
+      <p>你击败了最终 Boss，穿过了命运之门！</p>
+      <p>获得金币奖励与一张Boss专属史诗技能：</p>
+      <p class="boss-reward-status" id="boss-reward-status">You have obtained an Epic Card!</p>
+      <div class="boss-reward-card" id="boss-reward-card"></div>
+      <button id="claim-boss-reward" type="button">确认领取史诗卡</button>
+      <p class="final-message">领取后完成本次冒险</p>
+    </section>
+
+    <section class="gameover-panel" id="gameover-panel" hidden>
+      <div class="gameover-icon">☠️</div>
+      <h2>战斗失败</h2>
+      <div class="gameover-stats">
+        <p>本局到达回合：<strong id="gameover-turn">1</strong></p>
+        <p>击败敌人数量：<strong id="gameover-kills">0</strong></p>
+        <p>地图进度：<strong id="gameover-progress">第 1 / 6 层</strong></p>
+      </div>
+      <button id="restart-game" type="button">重新开始</button>
+    </section>
+  </main>
+
+  <aside class="persistent-hud" id="persistent-hud" aria-label="玩家状态">
+    <div class="hud-item hp"><span aria-hidden="true">❤️</span><span>HP</span><strong id="hud-hp">50</strong><small>/ <span id="hud-max-hp">50</span></small></div>
+    <div class="hud-divider" aria-hidden="true"></div>
+    <div class="hud-item shield"><span aria-hidden="true">🛡️</span><span>护盾</span><strong id="hud-shield">0</strong></div>
+    <div class="hud-divider" aria-hidden="true"></div>
+    <div class="hud-item cards"><span aria-hidden="true">🃏</span><span>手牌</span><strong id="hud-hand">0</strong><small>牌堆 <b id="hud-deck">50</b></small></div>
+    <div class="hud-divider" aria-hidden="true"></div>
+    <div class="hud-item combat-pressure" tabindex="0" aria-label="战斗压力说明">
+      <span aria-hidden="true">⚠️</span>
+      <span>战斗压力</span>
+      <strong><b id="hud-pressure">1</b>级</strong>
+      <small>每回合伤害 <b id="hud-shuffle-damage">0</b>点 · 洗牌 <b id="hud-shuffle">0</b></small>
+      <span class="hud-tooltip" role="tooltip">
+        <strong>⚠️ 战斗压力</strong>
+        <span>战斗拖得越久压力越高。</span>
+        <span>压力等级影响每回合疲劳伤害。</span>
+        <span>洗牌会增加压力等级。</span>
+      </span>
+    </div>
+    <div class="hud-divider" aria-hidden="true"></div>
+    <div class="hud-item god-power"><span aria-hidden="true">✦</span><span>神力</span><strong id="hud-god-power">1</strong><small>/ <span id="hud-god-power-max">1</span></small></div>
+    <div class="hud-divider" aria-hidden="true"></div>
+    <div class="hud-item gold"><span aria-hidden="true">💰</span><span>金币</span><strong id="hud-gold">200</strong></div>
+  </aside>
+
+  <section class="help-panel" id="help-panel" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+    <div class="help-card">
+      <button class="help-close" id="close-help" type="button" aria-label="关闭帮助">×</button>
+      <h2 id="help-title">命运之门 · 快速帮助</h2>
+      <div class="help-grid">
+        <article>
+          <h3>游戏目标</h3>
+          <p>击败Boss并进入下一轮回。</p>
+        </article>
+        <article>
+          <h3>卡牌系统</h3>
+          <p>每张卡每场战斗只能使用一次；卡组上限50张；战斗结束后卡牌重置。</p>
+        </article>
+        <article>
+          <h3>神力系统</h3>
+          <p>史诗卡消耗神力；每场战斗刷新神力；不消耗普通能量。</p>
+        </article>
+        <article>
+          <h3>战斗压力系统</h3>
+          <p>战斗越久压力越高；洗牌提升压力；压力会带来疲劳伤害。</p>
+        </article>
+        <article>
+          <h3>状态系统</h3>
+          <p>流血 / 中毒 / 虚弱 / 困惑会影响生命、护甲、伤害和能量。</p>
+        </article>
+        <article>
+          <h3>经济系统</h3>
+          <p>战斗获得金币；商店可购买卡牌与史诗卡；史诗卡每轮回仅可获得一次。</p>
+        </article>
+        <article>
+          <h3>Boss机制</h3>
+          <p>Boss拥有特殊技能与更高血量；击败Boss后获得奖励并推进轮回。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="map-overlay" id="map-overlay" role="dialog" aria-modal="true" aria-labelledby="overlay-map-title" hidden>
+    <div class="map-overlay-scroll">
+      <header class="map-overlay-header">
+        <div>
+          <span class="overlay-eyebrow">冒险路线</span>
+          <h2 id="overlay-map-title">命运之门地图</h2>
+        </div>
+        <button class="map-overlay-close" id="close-map-overlay" type="button" aria-label="关闭地图">×</button>
+      </header>
+
+      <p class="overlay-map-hint">地图仅供查看；迷雾会随冒险进度逐层消散。</p>
+      <div class="overlay-map-viewport">
+        <div class="adventure-map overlay-adventure-map" id="overlay-map-board">
+          <div class="map-compass" aria-hidden="true">✦</div>
+          <svg class="map-fog" id="overlay-map-fog" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <svg class="map-connections" id="overlay-map-connections" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="map-options overlay-map-nodes" id="overlay-map-options"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script src="cards.js"></script>
+  <script src="deck.js"></script>
+  <script src="combatEngine.js"></script>
+  <script src="battle.js"></script>
+  <script src="shop.js"></script>
+  <script src="pharmacy.js"></script>
+  <script src="arcane.js"></script>
+  <script src="map.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
