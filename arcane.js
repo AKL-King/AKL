@@ -149,7 +149,7 @@
     const ui = Game.ui;
     ui.arcaneActions.hidden = true;
     ui.arcaneMessage.textContent = message;
-    ui.arcaneContent.innerHTML = `<div class="arcane-result"><div class="card ${card.type} ${card.rarity}">${Game.cardMarkup(card)}</div></div>`;
+    ui.arcaneContent.innerHTML = `<div class="arcane-result"><div class="${Game.cardClass(card)}">${Game.cardMarkup(card)}</div></div>`;
   }
 
   function leave() {

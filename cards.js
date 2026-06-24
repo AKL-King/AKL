@@ -13,7 +13,11 @@
     attack: "⚔️",
     block: "🛡️",
     heal: "🧪",
-    amplify: "✦"
+    amplify: "✦",
+    dimensional_blade: "🗡️",
+    fate_barrier: "🛡️",
+    crimson_pact: "🩸",
+    supreme_mana: "🌌"
   };
 
   const cardDefinitions = {
@@ -69,6 +73,22 @@
     };
   }
 
+  function createUpgradedCard(type) {
+    const upgradedValues = {
+      attack: 10,
+      block: 8,
+      heal: 7
+    };
+    const card = createCard(type, "common");
+    card.baseName = card.name;
+    card.upgradeLevel = 1;
+    card.isUpgraded = true;
+    card.value = upgradedValues[type] || Math.ceil(card.value * 1.6);
+    card.name = `${card.baseName}+`;
+    updateCardDescription(card);
+    return card;
+  }
+
   function createRandomCard(rareChance = 0.25) {
     const types = Object.keys(cardDefinitions);
     const type = types[Math.floor(Math.random() * types.length)];
@@ -76,15 +96,66 @@
     return createCard(type, rarity);
   }
 
-  function createBossEpicCard() {
-    return {
+  const epicSkillDefinitions = {
+    echo: {
+      id: "echo",
       type: "amplify",
+      name: "回响",
+      description: "下一张攻击、防御或治疗牌的效果 ×2",
+      godCost: 1,
+      bossExclusive: true
+    },
+    dimensional_blade: {
+      id: "dimensional_blade",
+      type: "dimensional_blade",
+      name: "裂界之刃",
+      description: "本回合所有攻击卡伤害 ×2",
+      godCost: 1
+    },
+    fate_barrier: {
+      id: "fate_barrier",
+      type: "fate_barrier",
+      name: "命运壁垒",
+      description: "当前护甲值 ×2，并清除中毒",
+      godCost: 1
+    },
+    crimson_pact: {
+      id: "crimson_pact",
+      type: "crimson_pact",
+      name: "猩红契约",
+      description: "自身获得1层流血；流血期间伤害与治疗 +3",
+      godCost: 1
+    },
+    supreme_mana: {
+      id: "supreme_mana",
+      type: "supreme_mana",
+      name: "无上法力",
+      description: "敌方跳过下一回合行动；每场战斗最多1次",
+      godCost: 1
+    }
+  };
+
+  function createEpicSkill(id = "echo") {
+    const definition = epicSkillDefinitions[id] || epicSkillDefinitions.echo;
+    return {
+      ...definition,
       rarity: "epic",
-      bossExclusive: true,
-      name: "命运回响",
-      cost: 1,
-      description: "下一张攻击、防御或治疗牌的效果 ×2"
+      isEpicSkill: true,
+      cost: definition.godCost
     };
+  }
+
+  function createRandomEpicSkill(excludedIds = []) {
+    const excluded = new Set(excludedIds);
+    const candidates = Object.keys(epicSkillDefinitions).filter(id => !excluded.has(id));
+    const id = candidates.length > 0
+      ? candidates[Math.floor(Math.random() * candidates.length)]
+      : "echo";
+    return createEpicSkill(id);
+  }
+
+  function createBossEpicCard() {
+    return createEpicSkill("echo");
   }
 
   function rarityBadge(card) {
@@ -92,8 +163,21 @@
     return rarity.badge ? `<span class="rarity-badge">${rarity.badge}</span>` : "";
   }
 
+  function upgradeBadge(card) {
+    return card.upgradeLevel > 0 ? `<span class="upgrade-badge">+${card.upgradeLevel}</span>` : "";
+  }
+
+  function cardClass(card) {
+    const classes = ["card", card.type, card.rarity || "common"];
+    if (card.isUpgraded || card.upgradeLevel > 0) classes.push("upgraded");
+    if (card.bossExclusive) classes.push("boss-exclusive");
+    return classes.join(" ");
+  }
+
   function cardMarkup(card, options = {}) {
     const icon = cardIcons[card.type] || "✦";
+    const costValue = Number.isFinite(card.godCost) ? card.godCost : card.cost;
+    const costTitle = Number.isFinite(card.godCost) ? "神力消耗" : "能量消耗";
     const priceMarkup = Number.isFinite(options.price)
       ? `<span class="card-price">${options.price} 金币</span>`
       : "";
@@ -104,9 +188,10 @@
       <span class="card-content">
         <span class="card-header">
           <span class="card-title">${card.name}</span>
-          <span class="card-cost" title="能量消耗">${card.cost}</span>
+          <span class="card-cost" title="${costTitle}">${costValue}</span>
         </span>
         ${rarityBadge(card)}
+        ${upgradeBadge(card)}
         <span class="card-icon" aria-hidden="true">${icon}</span>
         <span class="card-description">${card.description}</span>
         ${priceMarkup}
@@ -117,9 +202,14 @@
   Game.rarities = rarityDefinitions;
   Game.cardDefinitions = cardDefinitions;
   Game.createCard = createCard;
+  Game.createUpgradedCard = createUpgradedCard;
   Game.createRandomCard = createRandomCard;
   Game.createBossEpicCard = createBossEpicCard;
+  Game.createEpicSkill = createEpicSkill;
+  Game.createRandomEpicSkill = createRandomEpicSkill;
+  Game.epicSkillDefinitions = epicSkillDefinitions;
   Game.rarityBadge = rarityBadge;
+  Game.cardClass = cardClass;
   Game.cardIcons = cardIcons;
   Game.cardMarkup = cardMarkup;
   Game.updateCardDescription = updateCardDescription;

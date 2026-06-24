@@ -3,16 +3,132 @@
 
   const Game = window.Game = window.Game || {};
 
+  function wait(ms) {
+    return new Promise(resolve => window.setTimeout(resolve, ms));
+  }
+
+  function ensureBossCinematicOverlay() {
+    let overlay = document.getElementById("boss-cinematic-overlay");
+    if (overlay) return overlay;
+
+    overlay = document.createElement("div");
+    overlay.id = "boss-cinematic-overlay";
+    overlay.className = "boss-cinematic-overlay";
+    overlay.hidden = true;
+    overlay.innerHTML = `
+      <div class="boss-cinematic-fog"></div>
+      <div class="boss-cinematic-sigil"></div>
+      <div class="boss-cinematic-copy">
+        <div class="boss-cinematic-title"></div>
+        <div class="boss-cinematic-subtitle"></div>
+      </div>
+      <div class="boss-cinematic-shockwave"></div>
+    `;
+    document.body.appendChild(overlay);
+    return overlay;
+  }
+
+  function setBossCinematicText(title, subtitle = "") {
+    const overlay = ensureBossCinematicOverlay();
+    overlay.querySelector(".boss-cinematic-title").textContent = title;
+    overlay.querySelector(".boss-cinematic-subtitle").textContent = subtitle;
+    return overlay;
+  }
+
+  function playBossEntranceAnimation() {
+    const enemyElement = Game.ui.enemyCharacter;
+    const messageElement = Game.ui.message;
+    if (!enemyElement) return;
+
+    enemyElement.classList.remove("boss-entrance");
+    void enemyElement.offsetWidth;
+    enemyElement.classList.add("boss-entrance");
+
+    messageElement?.classList.remove("boss-entrance-message");
+    void messageElement?.offsetWidth;
+    messageElement?.classList.add("boss-entrance-message");
+
+    window.setTimeout(() => {
+      enemyElement.classList.remove("boss-entrance");
+      messageElement?.classList.remove("boss-entrance-message");
+    }, 1100);
+  }
+
+  async function playBossEntranceCinematic() {
+    const overlay = setBossCinematicText("骷髅王降临", "BOSS BATTLE");
+    overlay.hidden = false;
+    overlay.className = "boss-cinematic-overlay boss-entrance-cinematic active";
+    document.body.classList.add("boss-cinematic-shake");
+    await wait(1120);
+    document.body.classList.remove("boss-cinematic-shake");
+    overlay.classList.add("closing");
+    await wait(220);
+    overlay.hidden = true;
+    overlay.className = "boss-cinematic-overlay";
+  }
+
+  function playBossBattleStartEffect() {
+    const enemyElement = Game.ui.enemyCharacter;
+    const battleScreen = Game.ui.battleScreen;
+    if (!enemyElement) return;
+
+    battleScreen?.classList.add("boss-battle-atmosphere");
+    enemyElement.classList.add("boss-idle-aura");
+    enemyElement.classList.remove("boss-battle-start");
+    void enemyElement.offsetWidth;
+    enemyElement.classList.add("boss-battle-start");
+    playBossEntranceAnimation();
+
+    window.setTimeout(() => {
+      enemyElement.classList.remove("boss-battle-start");
+    }, 1200);
+  }
+
+  async function playBossDeathCinematic(onComplete) {
+    const enemyElement = Game.ui.enemyCharacter;
+    const overlay = setBossCinematicText("骷髅王已被击败", "亡灵王座正在崩解");
+
+    overlay.hidden = false;
+    overlay.className = "boss-cinematic-overlay boss-death-cinematic active";
+    document.body.classList.add("boss-cinematic-shake");
+
+    if (enemyElement) {
+      enemyElement.classList.remove("boss-death-cinematic");
+      void enemyElement.offsetWidth;
+      enemyElement.classList.add("boss-death-cinematic");
+    }
+
+    await wait(1250);
+    document.body.classList.remove("boss-cinematic-shake");
+    overlay.classList.add("closing");
+    await wait(260);
+    overlay.hidden = true;
+    overlay.className = "boss-cinematic-overlay";
+    enemyElement?.classList.remove("boss-death-cinematic", "boss-idle-aura");
+    if (typeof onComplete === "function") onComplete();
+  }
+
+  function getPressureLevel() {
+    return Game.combatEngine.getPressureLevel();
+  }
+
   function startTurn() {
     const state = Game.state;
     if (state.battleState === "gameover") return;
 
-    state.turnEnergyLimit = state.maxEnergy + state.nextTurnEnergyBonus;
-    state.energy = state.turnEnergyLimit;
-    state.nextTurnEnergyBonus = 0;
-    Game.deckSystem.drawCards(3);
+    const result = Game.combatEngine.startTurn();
+    if (!result) return;
     Game.renderHand();
-    Game.ui.message.textContent = `第 ${state.turn} 回合开始：你抽了 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。`;
+    const shuffleNotice = state.shuffleTriggeredThisTurn
+      ? ` 卡组耗尽，命运重洗第 ${state.shuffleCount} 次：最大能量 -1，出牌自伤 ${state.shuffleCount * 5}。`
+      : "";
+    const pressureNotice = result.tempoDamage > 0
+      ? ` 压力等级 ${result.pressureLevel}：你受到 ${result.tempoDamage} 点持续伤害。`
+      : ` 当前压力等级：${result.pressureLevel}。`;
+    const statusNotice = result.bleedDamage > 0
+      ? ` 流血触发：你受到 ${result.bleedDamage} 点真实伤害。`
+      : "";
+    Game.ui.message.textContent = `第 ${state.turn} 回合开始：你抽了 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。${statusNotice}${shuffleNotice}${pressureNotice}`;
     Game.updateDisplay();
   }
 
@@ -23,41 +139,34 @@
 
     const card = state.hand[index];
 
-    if (!card || state.playerHp <= 0 || state.battleState !== "playing") return;
-
-    if (state.energy < card.cost) {
+    const result = Game.combatEngine.playCard(index);
+    if (!result.ok) {
+      if (result.reason === "energy" && card) {
       Game.ui.message.textContent = `能量不足，无法使用${card.name}。`;
+      }
       return;
     }
-
-    state.energy -= card.cost;
-    let visualEffectValue = 0;
-    let effectMultiplier = 1;
-
-    if (card.type === "amplify") {
-      state.nextCardEffectMultiplier = 2;
-      if (!state.buffs.includes("double-next-card")) state.buffs.push("double-next-card");
+    if (result.amplified) {
       Game.ui.message.textContent = `你使用了${card.name}：下一张攻击、防御或治疗牌效果翻倍。剩余能量：${state.energy}。`;
-    } else {
-      effectMultiplier = state.nextCardEffectMultiplier;
-      state.nextCardEffectMultiplier = 1;
-      state.buffs = state.buffs.filter(buff => buff !== "double-next-card");
-      visualEffectValue = Game.applyCardEffect(card.type, card.value * effectMultiplier);
-    }
-
-    if (card.type === "attack") {
-      Game.ui.message.textContent = `你使用了${card.name}${effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，对敌人造成 ${visualEffectValue} 点伤害。剩余能量：${state.energy}。`;
+    } else if (card.type === "attack") {
+      Game.ui.message.textContent = `你使用了${card.name}${result.effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，对敌人造成 ${result.visualEffectValue} 点伤害。剩余能量：${state.energy}。`;
     } else if (card.type === "block") {
-      Game.ui.message.textContent = `你使用了${card.name}${effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，获得 ${visualEffectValue} 点护盾。剩余能量：${state.energy}。`;
+      Game.ui.message.textContent = `你使用了${card.name}${result.effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，获得 ${result.visualEffectValue} 点护盾。剩余能量：${state.energy}。`;
     } else if (card.type === "heal") {
-      Game.ui.message.textContent = `你使用了${card.name}${effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，恢复 ${visualEffectValue} 点生命值。剩余能量：${state.energy}。`;
+      Game.ui.message.textContent = `你使用了${card.name}${result.effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，恢复 ${result.visualEffectValue} 点生命值。剩余能量：${state.energy}。`;
     }
-
-    const [playedCard] = state.hand.splice(index, 1);
-    state.discardPile.push(playedCard);
+    if (result.selfDamage > 0) {
+      Game.ui.message.textContent += ` 洗牌惩罚触发：你受到 ${result.selfDamage} 点自伤。`;
+    }
+    if (result.enemyArmorBlocked > 0) {
+      Game.ui.message.textContent += ` 敌人护甲抵消 ${result.enemyArmorBlocked} 点伤害。`;
+    }
+    if (result.thornDamage > 0) {
+      Game.ui.message.textContent += ` ${state.enemyName}反击：你受到 ${result.thornDamage} 点反伤。`;
+    }
     Game.renderHand();
 
-    if (state.enemyHp <= 0) showVictoryScreen();
+    if (state.battleState === "gameover") return;
     Game.updateDisplay();
   }
 
@@ -67,39 +176,53 @@
     if (state.battleState === "gameover") return;
     if (state.playerHp <= 0 || state.battleState !== "playing") return;
 
-    Game.deckSystem.discardHand();
+    const result = Game.combatEngine.endTurn();
     Game.renderHand();
-
-    const attackResult = enemyAttack();
-    if (!attackResult || state.battleState === "gameover") return;
-
-    state.turn += 1;
-    state.totalTurns += 1;
-    startTurn();
-    Game.ui.message.textContent = `敌人造成 ${attackResult.enemyDamage} 点攻击伤害，护盾抵消 ${attackResult.blockedDamage} 点，你受到 ${attackResult.hpDamage} 点伤害。第 ${state.turn} 回合开始，抽取 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。`;
+    if (!result || !result.attackResult || state.battleState === "gameover") return;
+    const attackResult = result.attackResult;
+    if (state.battleState === "gameover") return;
+    const poison = result.poisonResult;
+    if (poison && poison.shieldLoss > 0 && poison.hpDamage === 0) {
+      Game.playPoisonEffect(poison.stackDamage || poison.hpDamage || 0);
+    }
+    if (result.skippedEnemy || attackResult.skipped) {
+      Game.ui.message.textContent = `无上法力生效：${state.enemyName}跳过了行动。第 ${state.turn} 回合开始，抽取 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。`;
+      Game.updateDisplay();
+      return;
+    }
+    const shuffleNotice = state.shuffleTriggeredThisTurn
+      ? ` 卡组耗尽，命运重洗第 ${state.shuffleCount} 次：最大能量 -1，出牌自伤 ${state.shuffleCount * 5}。`
+      : "";
+    const pressureNotice = state.pressureTurnDamage > 0
+      ? ` 压力等级 ${state.pressureLevel}：你受到 ${state.pressureTurnDamage} 点持续伤害。`
+      : ` 当前压力等级：${state.pressureLevel}。`;
+    const poisonNotice = poison && (poison.shieldLoss > 0 || poison.hpDamage > 0)
+      ? ` 中毒触发：护盾损耗 ${poison.shieldLoss}，生命损失 ${poison.hpDamage}。`
+      : "";
+    const bleedNotice = result.turnResult?.bleedDamage > 0
+      ? ` 流血触发：你受到 ${result.turnResult.bleedDamage} 点真实伤害。`
+      : "";
+    if (attackResult.appliedStatuses?.length) Game.playStatusApplyEffects(attackResult.appliedStatuses);
+    const critNotice = attackResult.critical ? " 暴击！" : "";
+    const statusNotice = attackResult.appliedStatuses?.length
+      ? ` ${attackResult.enemyName}施加了：${attackResult.appliedStatuses.join(" / ")}。`
+      : "";
+    const defendNotice = attackResult.defended
+      ? `${attackResult.enemyName || "敌人"}采取防御，获得 ${attackResult.armorGain} 点护甲。`
+      : "";
+    const armorGainNotice = !attackResult.defended && attackResult.armorGain
+      ? ` ${attackResult.enemyName}获得 ${attackResult.armorGain} 点护甲。`
+      : "";
+    const enemyHealNotice = poison?.enemyHeal ? ` ${state.enemyName}因毒伤回复 ${poison.enemyHeal} HP。` : "";
+    const attackNotice = attackResult.defended
+      ? defendNotice
+      : `${attackResult.enemyName || "敌人"}造成 ${attackResult.enemyDamage} 点攻击伤害。${critNotice}护盾抵消 ${attackResult.blockedDamage} 点，你受到 ${attackResult.hpDamage} 点伤害。${statusNotice}${armorGainNotice}`;
+    Game.ui.message.textContent = `${poisonNotice}${enemyHealNotice}${attackNotice}第 ${state.turn} 回合开始，抽取 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。${bleedNotice}${shuffleNotice}${pressureNotice}`;
+    Game.updateDisplay();
   }
 
   function enemyAttack() {
-    const state = Game.state;
-    if (state.mapOverlayOpen) return null;
-    if (state.battleState === "gameover") return null;
-
-    const enemyDamage = state.currentNodeType === "boss"
-      ? Math.floor(Math.random() * 8) + 8
-      : Math.floor(Math.random() * 6) + 5;
-    const blockedDamage = Math.min(state.playerShield, enemyDamage);
-    const hpDamage = enemyDamage - blockedDamage;
-
-    const actualHpDamage = Math.min(state.playerHp, hpDamage);
-    state.playerHp = Math.max(0, state.playerHp - hpDamage);
-    state.playerShield = 0;
-    Game.triggerPlayerDamage(actualHpDamage);
-
-    if (state.playerHp <= 0) {
-      showGameOver();
-    }
-
-    return { enemyDamage, blockedDamage, hpDamage };
+    return Game.combatEngine.enemyAttack();
   }
 
   function showGameOver() {
@@ -136,8 +259,9 @@
 
     state.battleState = "reward";
     state.completedBattles += 1;
-    state.gold += 30;
-    ui.message.textContent = "战斗结束：敌人被击败了！获得 30 金币。";
+    const goldReward = Game.calculateGoldReward();
+    state.gold += goldReward;
+    ui.message.textContent = `战斗结束：${state.enemyName || "敌人"}被击败了！获得 ${goldReward} 金币。`;
 
     const isElite = state.currentNodeType === "elite";
     ui.rewardMessage.textContent = isElite
@@ -151,7 +275,7 @@
       const rewardCard = Game.createRandomCard(isElite ? 1 : 0.25);
       const button = document.createElement("button");
       button.type = "button";
-      button.className = `card ${rewardCard.type} ${rewardCard.rarity}`;
+      button.className = Game.cardClass(rewardCard);
       button.innerHTML = Game.cardMarkup(rewardCard);
       button.addEventListener("click", () => chooseReward(rewardCard, button));
       ui.rewardOptions.appendChild(button);
@@ -191,60 +315,70 @@
     Game.map.show("战斗完成。请选择下一条路线。");
   }
 
-  function startBattle(type) {
+  function startBattleCore(type) {
     const state = Game.state;
     const ui = Game.ui;
-
-    if (state.battleState === "gameover") return;
-    if (type === "boss" && state.bossDefeated) return;
-
-    state.currentNodeType = type;
-    state.gameState = type === "boss" ? "boss" : "battle";
-    state.totalTurns += 1;
-    state.battleNumber = state.completedBattles + 1;
-    const normalEnemyHp = 30 + state.completedBattles * 10;
-    state.enemyMaxHp = normalEnemyHp;
-
-    if (type === "elite") {
-      state.enemyMaxHp += 20;
-    } else if (type === "boss") {
-      const bossHpMultiplier = Math.floor(Math.random() * 3) + 3;
-      state.enemyMaxHp = normalEnemyHp * bossHpMultiplier;
-    }
-
-    state.enemyHp = state.enemyMaxHp;
-    if (state.carryShieldIntoNextBattle) {
-      state.carryShieldIntoNextBattle = false;
-    } else {
-      state.playerShield = 0;
-    }
-    state.turn = 1;
-    state.hand = [];
-    state.battleState = "playing";
 
     ui.mapPanel.hidden = true;
     ui.battleScreen.hidden = false;
     ui.rewardPanel.hidden = true;
-    startTurn();
+    Game.combatEngine.startBattle(type);
+    Game.renderHand();
     if (type === "boss") {
-      ui.message.textContent = `💀 BOSS战开始！Boss 拥有 ${state.enemyMaxHp} 点 HP，攻击力为 8～15。`;
+      const bossMinDamage = state.enemy?.damageMin || 5;
+      const bossMaxDamage = state.enemy?.damageMax || 9;
+      ui.message.textContent = `💀 BOSS战开始！${state.enemyName} 拥有 ${state.enemyMaxHp} 点 HP，攻击力为 ${bossMinDamage}～${bossMaxDamage}，并会根据战场施加异常状态。`;
+      playBossBattleStartEffect();
     } else if (type === "elite") {
-      ui.message.textContent = `精英战斗开始！敌人拥有 ${state.enemyMaxHp} 点 HP。`;
+      ui.message.textContent = `精英战斗开始！${state.enemyName} 拥有 ${state.enemyMaxHp} 点 HP。`;
     } else {
-      ui.message.textContent = `战斗开始！敌人拥有 ${state.enemyMaxHp} 点 HP。`;
+      ui.message.textContent = `战斗开始！${state.enemyName} 拥有 ${state.enemyMaxHp} 点 HP。`;
     }
+    Game.updateDisplay();
+  }
+
+  function startBattle(type) {
+    const state = Game.state;
+
+    if (state.battleState === "gameover") return;
+    if (type === "boss" && state.bossDefeated) return;
+    if (Game.isDeckOverloaded()) {
+      Game.showDeckOverload(type);
+      return;
+    }
+
+    if (type === "boss") {
+      Game.ui.mapPanel.hidden = true;
+      Game.ui.battleScreen.hidden = true;
+      playBossEntranceCinematic().then(() => startBattleCore(type));
+      return;
+    }
+
+    startBattleCore(type);
   }
 
   function showBossVictory() {
     const state = Game.state;
+    if (state.battleState === "bossDeath") return;
+
+    state.battleState = "bossDeath";
+    state.gameState = "boss";
+    Game.renderHand();
+    Game.updateDisplay();
+    playBossDeathCinematic(showBossRewardPanel);
+  }
+
+  function showBossRewardPanel() {
+    const state = Game.state;
     const ui = Game.ui;
-    const epicReward = Game.createBossEpicCard();
+    const epicReward = Game.createEpicReward();
 
     state.battleState = "bossReward";
     state.gameState = "boss";
     state.bossDefeated = true;
     state.completedBattles += 1;
-    state.gold += 100;
+    const bossGoldReward = Game.calculateGoldReward();
+    state.gold += bossGoldReward;
     state.pendingBossReward = epicReward;
 
     ui.battleScreen.hidden = true;
@@ -254,14 +388,20 @@
     ui.arcanePanel.hidden = true;
     ui.bossVictoryPanel.hidden = false;
     ui.bossRewardCard.innerHTML = "";
-    ui.bossRewardStatus.textContent = "You have obtained an Epic Card!";
+    ui.bossRewardStatus.textContent = epicReward
+      ? `You have obtained a Unique Epic Skill! +${bossGoldReward} Gold`
+      : `All Epic Skills Owned! +${bossGoldReward} Gold`;
     ui.claimBossReward.hidden = false;
     ui.claimBossReward.disabled = false;
 
-    const cardElement = document.createElement("div");
-    cardElement.className = `card ${epicReward.type} epic boss-epic-card`;
-    cardElement.innerHTML = Game.cardMarkup(epicReward);
-    ui.bossRewardCard.appendChild(cardElement);
+    if (epicReward) {
+      const cardElement = document.createElement("div");
+      cardElement.className = `${Game.cardClass(epicReward)} boss-epic-card`;
+      cardElement.innerHTML = Game.cardMarkup(epicReward);
+      ui.bossRewardCard.appendChild(cardElement);
+    } else {
+      ui.bossRewardCard.textContent = "史诗技能已全部收集，本次Boss不再重复掉落。";
+    }
     Game.updateDisplay();
   }
 
@@ -269,27 +409,38 @@
     const state = Game.state;
     const ui = Game.ui;
     const reward = state.pendingBossReward;
-    if (state.battleState !== "bossReward" || !reward) return;
+    if (state.battleState !== "bossReward") return;
 
     const sourceElement = ui.bossRewardCard.querySelector(".card");
-    Game.deckSystem.consolidateDeck();
-    state.deck.push({ ...reward });
-    state.epicCards.push({ ...reward });
+    const addedToEpicSlot = reward ? Game.addEpicCard(reward) : false;
     state.pendingBossReward = null;
     state.chapter += 1;
+    const runSummary = Game.completeRun();
+    state.epicPurchasedThisRun = false;
     state.battleState = "chapter";
     state.gameState = "chapter";
-    state.carryShieldIntoNextBattle = true;
-    Game.showCardAcquired(reward, sourceElement);
+    state.carryShieldIntoNextBattle = false;
+    if (reward) Game.showCardAcquired(reward, sourceElement);
 
     ui.claimBossReward.disabled = true;
     ui.claimBossReward.hidden = true;
-    ui.bossRewardStatus.textContent = `${reward.name}已加入卡组。即将进入第 ${state.chapter} 章！`;
+    ui.bossRewardStatus.textContent = reward
+      ? addedToEpicSlot
+        ? `${reward.name}已登记为全局唯一 owned，并进入史诗槽。最大生命提升至 ${runSummary.maxHp}，神力上限提升至 ${runSummary.godPowerMax}，即将进入第 ${state.chapter} 章！`
+        : `史诗槽已满或该技能已拥有，${reward.name}未重复加入。最大生命提升至 ${runSummary.maxHp}，神力上限提升至 ${runSummary.godPowerMax}，即将进入第 ${state.chapter} 章！`
+      : `史诗技能已全部收集。最大生命提升至 ${runSummary.maxHp}，神力上限提升至 ${runSummary.godPowerMax}，即将进入第 ${state.chapter} 章！`;
     ui.bossVictoryPanel.hidden = true;
     Game.saveChapterProgress();
     Game.showChapterStart();
     Game.updateDisplay();
   }
 
+  Game.combatEngine.on("playerDefeated", showGameOver);
+  Game.combatEngine.on("enemyDefeated", showVictoryScreen);
+
+  Game.getPressureLevel = getPressureLevel;
+  Game.playBossEntranceCinematic = playBossEntranceCinematic;
+  Game.playBossBattleStartEffect = playBossBattleStartEffect;
+  Game.playBossDeathCinematic = playBossDeathCinematic;
   Game.battle = { startTurn, playCard, enemyAttack, endTurn, returnToMap, startBattle, claimBossReward };
 })();

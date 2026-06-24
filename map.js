@@ -7,7 +7,6 @@
     start: { label: "Start", icon: "🏁", detail: "冒险起点" },
     battle: { label: "继续战斗", icon: "⚔️", detail: "安全的短程路线 · 普通奖励" },
     elite: { label: "精英战斗", icon: "🩸", detail: "危险的远程路线 · 更优奖励" },
-    shop: { label: "商店", icon: "💰", detail: "购买或出售卡牌" },
     pharmacy: { label: "药坊", icon: "🧪", detail: "购买恢复或体力药水" },
     arcane_table: { label: "秘术台", icon: "🔮", detail: "升华或重构卡牌" },
     boss: { label: "BOSS", icon: "👑💀", detail: "最终决战" }
@@ -89,7 +88,7 @@
 
       if (source.stage + 2 < finalStage) {
         const targetStageNodes = stageNodes(source.stage + 2);
-        const resourceNode = targetStageNodes.find(node => ["shop", "pharmacy"].includes(node.type));
+        const resourceNode = targetStageNodes.find(node => node.type === "pharmacy");
         const middleTargetType = source.type === "arcane_table" && resourceNode
           ? resourceNode.type
           : "arcane_table";
@@ -119,9 +118,7 @@
     stages.push({ stage: 2, nodes: [createNode(2, "battle", 0, 1)] });
 
     for (let stage = 3; stage < state.finalMapLevel; stage++) {
-      const economyPool = ["shop", "pharmacy"];
-      const economyType = economyPool[(stage - 3) % economyPool.length];
-      const types = ["battle", "arcane_table", economyType, "elite"];
+      const types = ["battle", "arcane_table", "pharmacy", "elite"];
       stages.push({
         stage,
         nodes: types.map((type, index) => createNode(stage, type, index, types.length))
@@ -266,6 +263,7 @@
     button.className = `map-route-node ${node.status} ${identityClass} ${specialClass} ${playerClass}`.trim();
     button.style.left = `${node.x}%`;
     button.style.top = `${node.y}%`;
+    button.dataset.nodeId = node.id;
     button.disabled = !interactive || node.status !== "current";
     button.setAttribute("aria-label", `${metadata.label}：${metadata.detail}`);
     button.innerHTML = `<span class="node-icon">${metadata.icon}</span><span class="node-name">${metadata.label}</span>`;
@@ -300,6 +298,27 @@
     }, false, "overlay");
   }
 
+  function playBossNodeGlow(nodeId) {
+    const ui = Game.ui;
+    const bossNode = ui.mapOptions?.querySelector(`[data-node-id="${nodeId}"]`);
+    const mapBoard = ui.mapPanel?.querySelector(".adventure-map");
+    const activePaths = ui.mapConnections?.querySelectorAll(".map-path.current") || [];
+
+    ui.mapMessage.textContent = "正在进入骷髅王领域...";
+    mapBoard?.classList.add("boss-node-cinematic");
+    bossNode?.classList.add("boss-node-glow");
+    activePaths.forEach(path => path.classList.add("boss-path-flow"));
+
+    return new Promise(resolve => {
+      window.setTimeout(() => {
+        mapBoard?.classList.remove("boss-node-cinematic");
+        bossNode?.classList.remove("boss-node-glow");
+        activePaths.forEach(path => path.classList.remove("boss-path-flow"));
+        resolve();
+      }, 820);
+    });
+  }
+
   function selectNode(nodeId) {
     const state = Game.state;
     const node = findNode(nodeId);
@@ -313,10 +332,15 @@
     state.nodeInProgress = true;
 
     if (node.type === "pharmacy") return Game.pharmacy.open();
-    if (node.type === "shop") return Game.shop.open(node.stage >= 7 ? "advanced" : "normal");
     if (node.type === "arcane_table") return Game.arcane.open();
+    if (node.type === "boss") {
+      render();
+      playBossNodeGlow(node.id).then(() => Game.battle.startBattle(node.type));
+      return;
+    }
     Game.battle.startBattle(node.type);
   }
 
-  Game.map = { generate, show, render, renderOverlay };
+  Game.playBossNodeGlow = playBossNodeGlow;
+  Game.map = { generate, show, render, renderOverlay, playBossNodeGlow };
 })();
