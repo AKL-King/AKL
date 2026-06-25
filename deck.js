@@ -2,6 +2,7 @@
   "use strict";
 
   const Game = window.Game = window.Game || {};
+  Game.baseDrawCount = 4;
 
   const INITIAL_BASIC_COUNTS = {
     attack: 16,
@@ -65,7 +66,7 @@
     }
   }
 
-  function drawCards(amount = 3) {
+  function drawCards(amount = Game.baseDrawCount || 4) {
     const state = Game.state;
 
     for (let i = 0; i < amount; i++) {

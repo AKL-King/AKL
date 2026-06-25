@@ -304,18 +304,26 @@
     const mapBoard = ui.mapPanel?.querySelector(".adventure-map");
     const activePaths = ui.mapConnections?.querySelectorAll(".map-path.current") || [];
 
-    ui.mapMessage.textContent = "正在进入骷髅王领域...";
-    mapBoard?.classList.add("boss-node-cinematic");
-    bossNode?.classList.add("boss-node-glow");
-    activePaths.forEach(path => path.classList.add("boss-path-flow"));
+    ui.mapMessage.textContent = "不死王座正在苏醒……";
+    mapBoard?.classList.add("boss-node-cinematic", "boss-domain-awakening");
+    bossNode?.classList.add("boss-node-glow", "boss-node-rupture");
+    document.body.classList.add("boss-map-impact-shake");
+    activePaths.forEach((path, index) => {
+      path.classList.add("boss-path-flow", "boss-path-awaken");
+      path.style.setProperty("--boss-path-delay", `${index * 90}ms`);
+    });
 
     return new Promise(resolve => {
       window.setTimeout(() => {
-        mapBoard?.classList.remove("boss-node-cinematic");
-        bossNode?.classList.remove("boss-node-glow");
-        activePaths.forEach(path => path.classList.remove("boss-path-flow"));
+        mapBoard?.classList.remove("boss-node-cinematic", "boss-domain-awakening");
+        bossNode?.classList.remove("boss-node-glow", "boss-node-rupture");
+        document.body.classList.remove("boss-map-impact-shake");
+        activePaths.forEach(path => {
+          path.classList.remove("boss-path-flow", "boss-path-awaken");
+          path.style.removeProperty("--boss-path-delay");
+        });
         resolve();
-      }, 820);
+      }, 980);
     });
   }
 

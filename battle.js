@@ -17,7 +17,13 @@
     overlay.hidden = true;
     overlay.innerHTML = `
       <div class="boss-cinematic-fog"></div>
+      <div class="boss-cinematic-edge-flames"></div>
+      <div class="boss-cinematic-soul-particles"></div>
+      <div class="boss-cinematic-bone-dust"></div>
       <div class="boss-cinematic-sigil"></div>
+      <div class="boss-cinematic-crown">♛</div>
+      <div class="boss-cinematic-silhouette"></div>
+      <div class="boss-cinematic-necrofire"></div>
       <div class="boss-cinematic-copy">
         <div class="boss-cinematic-title"></div>
         <div class="boss-cinematic-subtitle"></div>
@@ -54,15 +60,44 @@
     }, 1100);
   }
 
-  async function playBossEntranceCinematic() {
-    const overlay = setBossCinematicText("骷髅王降临", "BOSS BATTLE");
+  async function playBossTransition() {
+    const overlay = setBossCinematicText("", "");
     overlay.hidden = false;
-    overlay.className = "boss-cinematic-overlay boss-entrance-cinematic active";
-    document.body.classList.add("boss-cinematic-shake");
-    await wait(1120);
-    document.body.classList.remove("boss-cinematic-shake");
+    overlay.className = "boss-cinematic-overlay boss-transition-cinematic active";
+    document.body.classList.add("boss-cinematic-shake", "boss-cinematic-heavy-shake");
+    await wait(980);
+    document.body.classList.remove("boss-cinematic-heavy-shake");
+  }
+
+  async function playSkeletonKingEntrance() {
+    const overlay = ensureBossCinematicOverlay();
+    overlay.className = "boss-cinematic-overlay skeleton-king-entrance active";
+    document.body.classList.add("boss-cinematic-impact-shake");
+    await wait(1280);
+    document.body.classList.remove("boss-cinematic-impact-shake");
+  }
+
+  async function showBossTitleCard() {
+    const overlay = setBossCinematicText("骷髅王降临", "亡者王座的支配者");
+    overlay.className = "boss-cinematic-overlay boss-title-card active";
+    await wait(1020);
+  }
+
+  function applyBossIdleAura() {
+    const enemyElement = Game.ui.enemyCharacter;
+    const battleScreen = Game.ui.battleScreen;
+    battleScreen?.classList.add("boss-battle-atmosphere", "skeleton-king-domain");
+    enemyElement?.classList.add("boss-idle-aura", "skeleton-king-idle");
+  }
+
+  async function playBossEntranceCinematic() {
+    await playBossTransition();
+    await playSkeletonKingEntrance();
+    await showBossTitleCard();
+    const overlay = ensureBossCinematicOverlay();
     overlay.classList.add("closing");
-    await wait(220);
+    await wait(260);
+    document.body.classList.remove("boss-cinematic-shake");
     overlay.hidden = true;
     overlay.className = "boss-cinematic-overlay";
   }
@@ -72,8 +107,7 @@
     const battleScreen = Game.ui.battleScreen;
     if (!enemyElement) return;
 
-    battleScreen?.classList.add("boss-battle-atmosphere");
-    enemyElement.classList.add("boss-idle-aura");
+    applyBossIdleAura();
     enemyElement.classList.remove("boss-battle-start");
     void enemyElement.offsetWidth;
     enemyElement.classList.add("boss-battle-start");
@@ -82,6 +116,27 @@
     window.setTimeout(() => {
       enemyElement.classList.remove("boss-battle-start");
     }, 1200);
+  }
+
+  function playBossPhaseTransitionEffect(transition = {}) {
+    const enemyElement = Game.ui.enemyCharacter;
+    const battleScreen = Game.ui.battleScreen;
+    const messageElement = Game.ui.message;
+    if (enemyElement) {
+      enemyElement.classList.remove("boss-phase-transition");
+      void enemyElement.offsetWidth;
+      enemyElement.classList.add("boss-phase-transition", "boss-phase-two-aura");
+      window.setTimeout(() => enemyElement.classList.remove("boss-phase-transition"), 1300);
+    }
+    if (battleScreen) {
+      battleScreen.classList.remove("boss-phase-screen-pulse");
+      void battleScreen.offsetWidth;
+      battleScreen.classList.add("boss-phase-screen-pulse");
+      window.setTimeout(() => battleScreen.classList.remove("boss-phase-screen-pulse"), 900);
+    }
+    if (messageElement && transition.message) {
+      messageElement.textContent = transition.message;
+    }
   }
 
   async function playBossDeathCinematic(onComplete) {
@@ -104,7 +159,7 @@
     await wait(260);
     overlay.hidden = true;
     overlay.className = "boss-cinematic-overlay";
-    enemyElement?.classList.remove("boss-death-cinematic", "boss-idle-aura");
+    enemyElement?.classList.remove("boss-death-cinematic", "boss-idle-aura", "skeleton-king-idle", "boss-phase-two-aura");
     if (typeof onComplete === "function") onComplete();
   }
 
@@ -128,7 +183,10 @@
     const statusNotice = result.bleedDamage > 0
       ? ` 流血触发：你受到 ${result.bleedDamage} 点真实伤害。`
       : "";
-    Game.ui.message.textContent = `第 ${state.turn} 回合开始：你抽了 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。${statusNotice}${shuffleNotice}${pressureNotice}`;
+    const pearlNotice = result.pearlBoxAttackDrawn > 0
+      ? ` 珍珠匣子生效：本回合抽到 ${result.pearlBoxAttackDrawn} 张攻击牌${result.pearlBoxGodPowerRestored > 0 ? "，回复1点神力" : ""}。`
+      : "";
+    Game.ui.message.textContent = `第 ${state.turn} 回合开始：你抽了 ${Game.baseDrawCount || 4} 张卡，能量恢复至 ${state.turnEnergyLimit} 点。${statusNotice}${pearlNotice}${shuffleNotice}${pressureNotice}`;
     Game.updateDisplay();
   }
 
@@ -154,15 +212,28 @@
       Game.ui.message.textContent = `你使用了${card.name}${result.effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，获得 ${result.visualEffectValue} 点护盾。剩余能量：${state.energy}。`;
     } else if (card.type === "heal") {
       Game.ui.message.textContent = `你使用了${card.name}${result.effectMultiplier > 1 ? "（命运回响 ×2）" : ""}，恢复 ${result.visualEffectValue} 点生命值。剩余能量：${state.energy}。`;
+    } else if (card.type === "energy_surge") {
+      Game.ui.message.textContent = `你使用了${card.name}：本卡不消耗能量，下一回合能量 +1。剩余能量：${state.energy}。`;
     }
     if (result.selfDamage > 0) {
       Game.ui.message.textContent += ` 洗牌惩罚触发：你受到 ${result.selfDamage} 点自伤。`;
+    }
+    if (result.energyFree) {
+      Game.ui.message.textContent += " 回响生效：本回合出牌不消耗能量。";
+    }
+    if (result.crimsonLifesteal > 0) {
+      Game.ui.message.textContent += ` 猩红契约吸血：回复 ${result.crimsonLifesteal} 点生命。`;
     }
     if (result.enemyArmorBlocked > 0) {
       Game.ui.message.textContent += ` 敌人护甲抵消 ${result.enemyArmorBlocked} 点伤害。`;
     }
     if (result.thornDamage > 0) {
       Game.ui.message.textContent += ` ${state.enemyName}反击：你受到 ${result.thornDamage} 点反伤。`;
+    }
+    if (result.phaseTransition) {
+      playBossPhaseTransitionEffect(result.phaseTransition);
+      Game.playStatusApplyEffects(["stun"]);
+      Game.ui.message.textContent += ` ${result.phaseTransition.message}`;
     }
     Game.renderHand();
 
@@ -186,7 +257,10 @@
       Game.playPoisonEffect(poison.stackDamage || poison.hpDamage || 0);
     }
     if (result.skippedEnemy || attackResult.skipped) {
-      Game.ui.message.textContent = `无上法力生效：${state.enemyName}跳过了行动。第 ${state.turn} 回合开始，抽取 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。`;
+      const pearlNotice = result.turnResult?.pearlBoxAttackDrawn > 0
+        ? ` 珍珠匣子生效：抽到 ${result.turnResult.pearlBoxAttackDrawn} 张攻击牌${result.turnResult.pearlBoxGodPowerRestored > 0 ? "，回复1点神力" : ""}。`
+        : "";
+      Game.ui.message.textContent = `无上法力生效：${state.enemyName}跳过了行动。第 ${state.turn} 回合开始，抽取 ${Game.baseDrawCount || 4} 张卡，能量恢复至 ${state.turnEnergyLimit} 点。${pearlNotice}`;
       Game.updateDisplay();
       return;
     }
@@ -201,6 +275,9 @@
       : "";
     const bleedNotice = result.turnResult?.bleedDamage > 0
       ? ` 流血触发：你受到 ${result.turnResult.bleedDamage} 点真实伤害。`
+      : "";
+    const pearlNotice = result.turnResult?.pearlBoxAttackDrawn > 0
+      ? ` 珍珠匣子生效：抽到 ${result.turnResult.pearlBoxAttackDrawn} 张攻击牌${result.turnResult.pearlBoxGodPowerRestored > 0 ? "，回复1点神力" : ""}。`
       : "";
     if (attackResult.appliedStatuses?.length) Game.playStatusApplyEffects(attackResult.appliedStatuses);
     const critNotice = attackResult.critical ? " 暴击！" : "";
@@ -217,7 +294,7 @@
     const attackNotice = attackResult.defended
       ? defendNotice
       : `${attackResult.enemyName || "敌人"}造成 ${attackResult.enemyDamage} 点攻击伤害。${critNotice}护盾抵消 ${attackResult.blockedDamage} 点，你受到 ${attackResult.hpDamage} 点伤害。${statusNotice}${armorGainNotice}`;
-    Game.ui.message.textContent = `${poisonNotice}${enemyHealNotice}${attackNotice}第 ${state.turn} 回合开始，抽取 3 张卡，能量恢复至 ${state.turnEnergyLimit} 点。${bleedNotice}${shuffleNotice}${pressureNotice}`;
+    Game.ui.message.textContent = `${poisonNotice}${enemyHealNotice}${attackNotice}第 ${state.turn} 回合开始，抽取 ${Game.baseDrawCount || 4} 张卡，能量恢复至 ${state.turnEnergyLimit} 点。${bleedNotice}${pearlNotice}${shuffleNotice}${pressureNotice}`;
     Game.updateDisplay();
   }
 
@@ -271,8 +348,15 @@
     ui.continueBattle.hidden = true;
     ui.rewardPanel.hidden = false;
 
+    const energySurgeShouldDrop = isElite
+      && Game.canDropEnergySurge()
+      && Math.random() < 0.35;
+    const energySurgeIndex = energySurgeShouldDrop ? Math.floor(Math.random() * 3) : -1;
+
     for (let i = 0; i < 3; i++) {
-      const rewardCard = Game.createRandomCard(isElite ? 1 : 0.25);
+      const rewardCard = i === energySurgeIndex
+        ? Game.createEnergySurgeCard()
+        : Game.createRandomCard(isElite ? 1 : 0.25);
       const button = document.createElement("button");
       button.type = "button";
       button.className = Game.cardClass(rewardCard);
@@ -288,6 +372,7 @@
     if (state.battleState !== "reward") return;
 
     state.deck.push({ ...card });
+    if (card.id === "energy_surge" || card.type === "energy_surge") Game.markEnergySurgeObtained();
     Game.showCardAcquired(card, sourceElement);
     state.battleState = "rewardSelected";
     ui.rewardMessage.textContent = `${card.name}已加入卡组！`;
@@ -322,6 +407,10 @@
     ui.mapPanel.hidden = true;
     ui.battleScreen.hidden = false;
     ui.rewardPanel.hidden = true;
+    if (type !== "boss") {
+      ui.battleScreen.classList.remove("boss-battle-atmosphere", "skeleton-king-domain");
+      ui.enemyCharacter?.classList.remove("boss-idle-aura", "skeleton-king-idle", "boss-phase-two-aura");
+    }
     Game.combatEngine.startBattle(type);
     Game.renderHand();
     if (type === "boss") {
@@ -440,7 +529,12 @@
 
   Game.getPressureLevel = getPressureLevel;
   Game.playBossEntranceCinematic = playBossEntranceCinematic;
+  Game.playBossTransition = playBossTransition;
+  Game.playSkeletonKingEntrance = playSkeletonKingEntrance;
+  Game.showBossTitleCard = showBossTitleCard;
+  Game.applyBossIdleAura = applyBossIdleAura;
   Game.playBossBattleStartEffect = playBossBattleStartEffect;
   Game.playBossDeathCinematic = playBossDeathCinematic;
+  Game.playBossPhaseTransitionEffect = playBossPhaseTransitionEffect;
   Game.battle = { startTurn, playCard, enemyAttack, endTurn, returnToMap, startBattle, claimBossReward };
 })();

@@ -25,6 +25,15 @@
     </div>
   </section>
 
+  <section class="initial-epic-screen" id="initial-epic-screen" hidden>
+    <div class="initial-epic-card">
+      <span class="initial-epic-kicker">EPIC AWAKENING</span>
+      <h1>选择你的初始史诗能力</h1>
+      <p id="initial-epic-message">从命运裂隙中选择一项力量，它将成为本局开端的核心能力。</p>
+      <div class="initial-epic-options" id="initial-epic-options"></div>
+    </div>
+  </section>
+
   <main class="game" id="game-root" hidden>
     <h1>命运之门</h1>
     <div class="gold-display">金币：<span id="gold">200</span></div>
@@ -54,6 +63,14 @@
             <span id="player-shield">0</span>
           </div>
           <div class="status-icon-bar" id="player-status-icons" aria-label="玩家状态"></div>
+          <div class="battle-pressure-panel" id="battle-pressure-panel" tabindex="0" aria-label="战斗压力面板">
+            <div><span aria-hidden="true">⚠️</span> 战斗压力：<strong id="battle-pressure-level">0</strong>级</div>
+            <div><span aria-hidden="true">🔄</span> 洗牌次数：<strong id="battle-shuffle-count">0</strong></div>
+            <div><span aria-hidden="true">💀</span> 每回合伤害：<strong id="battle-fatigue-damage">0</strong>点</div>
+            <span class="pressure-tooltip" role="tooltip">
+              战斗压力来自洗牌次数；洗牌越多，每回合疲劳伤害越高。
+            </span>
+          </div>
         </article>
 
         <article class="character" id="enemy-character">
@@ -212,13 +229,13 @@
     <div class="hud-item combat-pressure" tabindex="0" aria-label="战斗压力说明">
       <span aria-hidden="true">⚠️</span>
       <span>战斗压力</span>
-      <strong><b id="hud-pressure">1</b>级</strong>
+      <strong><b id="hud-pressure">0</b>级</strong>
       <small>每回合伤害 <b id="hud-shuffle-damage">0</b>点 · 洗牌 <b id="hud-shuffle">0</b></small>
       <span class="hud-tooltip" role="tooltip">
         <strong>⚠️ 战斗压力</strong>
-        <span>战斗拖得越久压力越高。</span>
-        <span>压力等级影响每回合疲劳伤害。</span>
-        <span>洗牌会增加压力等级。</span>
+        <span>压力等级等于本场战斗洗牌次数。</span>
+        <span>每回合疲劳伤害 = 3 × 洗牌次数 - 3，最低为0。</span>
+        <span>洗牌越多，后续回合压力越高。</span>
       </span>
     </div>
     <div class="hud-divider" aria-hidden="true"></div>
@@ -246,7 +263,7 @@
         </article>
         <article>
           <h3>战斗压力系统</h3>
-          <p>战斗越久压力越高；洗牌提升压力；压力会带来疲劳伤害。</p>
+          <p>压力等级等于本场战斗洗牌次数；每回合疲劳伤害 = 3 × 洗牌次数 - 3，最低为0。</p>
         </article>
         <article>
           <h3>状态系统</h3>

@@ -59,8 +59,8 @@
         name: "骷髅王",
         role: "boss",
         baseHp: 80,
-        baseDamageMin: 5,
-        baseDamageMax: 9,
+        baseDamageMin: 8,
+        baseDamageMax: 11,
         statusChance: 1 / 3,
         abilities: ["weightedStatusAI"]
       }
@@ -159,6 +159,76 @@
       return Math.ceil(baseDamage * TempoLayer.enemyDamageMultiplier());
     },
 
+    clamp(value, min, max) {
+      return Math.min(max, Math.max(min, value));
+    },
+
+    playerBehaviorAdjustment() {
+      const state = StateLayer.state;
+      const profile = state.playerAiProfile || { attacks: 0, blocks: 0 };
+      if (profile.blocks >= 2 && profile.blocks > profile.attacks) {
+        return { attackDelta: 0.1, reason: "antiDefense" };
+      }
+      if (profile.attacks >= 2 && profile.attacks > profile.blocks) {
+        return { attackDelta: -0.1, reason: "antiAttack" };
+      }
+      return { attackDelta: 0, reason: "neutral" };
+    },
+
+    getBehaviorProbability(enemy) {
+      const state = StateLayer.state;
+      const hpRate = state.enemyMaxHp > 0 ? state.enemyHp / state.enemyMaxHp : 1;
+      let baseAttackChance = 0.5;
+      if (hpRate > 0.7) baseAttackChance = 0.6;
+      if (hpRate < 0.3) baseAttackChance = 0.4;
+
+      const randomOffset = Math.random() * 0.2 - 0.1;
+      const adjustment = this.playerBehaviorAdjustment();
+      const minAttackChance = enemy?.role === "boss" ? 0.3 : 0.18;
+      const maxAttackChance = enemy?.role === "boss" ? 0.82 : 0.86;
+      const attackChance = this.clamp(
+        baseAttackChance + randomOffset + adjustment.attackDelta,
+        minAttackChance,
+        maxAttackChance
+      );
+
+      return {
+        hpRate,
+        attackChance,
+        defendChance: 1 - attackChance,
+        randomOffset,
+        adaptation: adjustment.reason
+      };
+    },
+
+    chooseCombatBehavior(enemy) {
+      const probability = this.getBehaviorProbability(enemy);
+      return {
+        behavior: Math.random() < probability.attackChance ? "attack" : "defend",
+        probability
+      };
+    },
+
+    recordPlayerCardUse(card) {
+      const state = StateLayer.state;
+      state.playerAiProfile = state.playerAiProfile || { attacks: 0, blocks: 0 };
+      if (card?.type === "attack") {
+        state.playerAiProfile.attacks = Math.min(4, state.playerAiProfile.attacks + 1);
+        state.playerAiProfile.blocks = Math.max(0, state.playerAiProfile.blocks - 0.25);
+      }
+      if (card?.type === "block") {
+        state.playerAiProfile.blocks = Math.min(4, state.playerAiProfile.blocks + 1);
+        state.playerAiProfile.attacks = Math.max(0, state.playerAiProfile.attacks - 0.25);
+      }
+    },
+
+    decayPlayerProfile() {
+      const state = StateLayer.state;
+      if (!state.playerAiProfile) return;
+      state.playerAiProfile.attacks *= 0.65;
+      state.playerAiProfile.blocks *= 0.65;
+    },
+
     chooseWeightedStatus() {
       const state = StateLayer.state;
       const weights = { bleed: 1, poison: 1, weak: 0, stun: 0 };
@@ -192,24 +262,79 @@
     },
 
     buildSkeletonKingIntent(enemy) {
-      const minDamage = enemy.damageMin || 5;
-      const maxDamage = enemy.damageMax || 9;
+      const state = StateLayer.state;
+      const phaseTwo = state.enemyMaxHp > 0 && state.enemyHp <= state.enemyMaxHp * 0.5;
+      if (phaseTwo) return this.buildSkeletonKingPhaseTwoIntent(enemy);
+
+      const minDamage = enemy.damageMin || 8;
+      const maxDamage = enemy.damageMax || 11;
       const rawDamage = Math.floor(Math.random() * (maxDamage - minDamage + 1)) + minDamage;
       const damage = this.scaledIntentDamage(rawDamage);
-      const statusPreview = this.chooseWeightedStatus();
+      const statusChance = enemy.statusChance || 1 / 3;
+      const statusChanceLabel = `${Math.round(statusChance * 100)}%`;
+      const statusPreview = Math.random() < 0.5 ? "bleed" : "poison";
       return {
         type: "attack",
         damage,
         statuses: [{
           type: statusPreview,
-          label: `33%${this.bossStatusLabel(statusPreview)}`,
-          chance: enemy.statusChance || 1 / 3,
-          weighted: true
+          label: `${statusChanceLabel}${this.bossStatusLabel(statusPreview)}`,
+          chance: statusChance,
+          weighted: false
         }],
-        text: `Intent：${damage}伤害 + 33%${this.bossStatusLabel(statusPreview)}`,
-        reason: "skeletonKingWeightedAI",
+        text: `Intent：${damage}伤害 + ${statusChanceLabel}${this.bossStatusLabel(statusPreview)}`,
+        reason: "skeletonKingPhaseOne",
+        bossPhase: 1,
         enemyName: enemy.name
       };
+    },
+
+    buildSkeletonKingPhaseTwoIntent(enemy) {
+      const state = StateLayer.state;
+      const armorGain = 6;
+      const projectedArmor = (state.enemyArmor || 0) + armorGain;
+      const damage = this.scaledIntentDamage(5 + projectedArmor);
+      const statusChance = enemy.statusChance || 1 / 3;
+      const statusChanceLabel = `${Math.round(statusChance * 100)}%`;
+      const statusPreview = Math.random() < 0.5 ? "confuse" : "weak";
+      return {
+        type: "attack",
+        damage,
+        statuses: [{
+          type: statusPreview,
+          label: `${statusChanceLabel}${statusPreview === "confuse" ? "迷惑" : this.bossStatusLabel(statusPreview)}`,
+          chance: statusChance,
+          weighted: false
+        }],
+        armorGain,
+        text: `Intent：自身+${armorGain}护甲，造成 ${damage} 伤害 + ${statusChanceLabel}${statusPreview === "confuse" ? "迷惑" : this.bossStatusLabel(statusPreview)}`,
+        reason: "skeletonKingPhaseTwo",
+        bossPhase: 2,
+        enemyName: enemy.name
+      };
+    },
+
+    checkSkeletonKingPhaseTransition() {
+      const state = StateLayer.state;
+      const enemy = state.enemy;
+      if (enemy?.id !== "skeleton_king") return null;
+      if (state.skeletonKingPhaseTwoTriggered) return null;
+      if (state.enemyHp <= 0 || state.enemyMaxHp <= 0) return null;
+      if (state.enemyHp > state.enemyMaxHp * 0.5) return null;
+
+      state.skeletonKingPhaseTwoTriggered = true;
+      state.skeletonKingPhase = 2;
+      StatusLayer.apply("stun", 2);
+      state.enemyIntent = this.buildSkeletonKingPhaseTwoIntent(enemy);
+      const transition = {
+        bossId: enemy.id,
+        bossName: enemy.name,
+        phase: 2,
+        status: "stun",
+        message: "骷髅王王座崩裂，进入第二阶段：你被眩晕，将跳过一个回合。"
+      };
+      emit("onBossPhaseTransition", { transition, enemy, state });
+      return transition;
     },
 
     buildAttackIntent(enemy, options = {}) {
@@ -287,20 +412,16 @@
         return state.enemyIntent;
       }
 
-      if (enemy.id === "skeleton_king") {
-        const intent = this.buildSkeletonKingIntent(enemy);
-        state.enemyIntent = intent;
-        emit("onEnemyIntent", { intent, enemy });
-        return intent;
-      }
-
-      const hpRate = state.enemyMaxHp > 0 ? state.enemyHp / state.enemyMaxHp : 1;
+      const decision = enemy.id === "skeleton_king" ? null : this.chooseCombatBehavior(enemy);
       const playerLow = state.playerHp / state.maxPlayerHp <= 0.35;
       const playerArmored = state.playerShield > 0;
       let intent;
 
-      if (hpRate <= 0.35) {
+      if (enemy.id === "skeleton_king") {
+        intent = this.buildSkeletonKingIntent(enemy);
+      } else if (decision.behavior === "defend") {
         intent = this.buildDefendIntent(enemy);
+        intent.reason = "probabilityDefend";
       } else if (playerArmored && (this.hasAbility("applyPoison") || this.hasAbility("applyBleed") || this.hasAbility("applyWeakConfuse"))) {
         intent = this.buildStatusIntent(enemy);
       } else if (playerLow) {
@@ -325,8 +446,10 @@
         intent = this.buildAttackIntent(enemy);
       }
 
+      if (decision) intent.aiDecision = decision.probability;
       state.enemyIntent = intent;
       emit("onEnemyIntent", { intent, enemy });
+      if (decision) this.decayPlayerProfile();
       return intent;
     }
   };
@@ -372,13 +495,19 @@
       }
       state.shuffleCount = 0;
       state.shuffleTriggeredThisTurn = false;
-      state.pressureLevel = 1;
+      state.pressureLevel = 0;
       state.pressureTurnDamage = 0;
+      state.playerAiProfile = { attacks: 0, blocks: 0 };
       state.statusEffects = StatusLayer.createEmpty();
       state.statusTickResult = null;
       state.attackCardsDoubleThisTurn = false;
+      state.echoFreeCardsThisTurn = false;
+      state.pearlBoxNextDraw = false;
       state.crimsonPactActive = false;
+      state.crimsonPactLifestealReady = false;
       state.skipNextEnemyAction = false;
+      state.skeletonKingPhase = 1;
+      state.skeletonKingPhaseTwoTriggered = false;
       state.epicSkillUsedThisBattle = {};
       state.nextCardEffectMultiplier = 1;
       state.hand = [];
@@ -393,7 +522,7 @@
   const TempoLayer = {
     pressure() {
       const state = StateLayer.state;
-      return Math.max(1, 1 + Math.floor((Math.max(1, state.turn) - 1) / 3) + (state.shuffleCount || 0));
+      return Math.max(0, state.shuffleCount || 0);
     },
 
     update() {
@@ -411,7 +540,7 @@
 
     turnDamage() {
       const pressure = this.update();
-      return pressure >= 4 ? (pressure - 3) * 3 : 0;
+      return Math.max(0, 3 * pressure - 3);
     }
   };
 
@@ -495,7 +624,7 @@
 
       if (type === "stun") {
         effects.stun.stack = 1;
-        effects.stun.duration = 1;
+        effects.stun.duration = Math.max(effects.stun.duration || 0, count);
         emit("onStatusApply", { type, effect: effects.stun });
         return effects.stun;
       }
@@ -570,7 +699,8 @@
       return Boolean(card)
         && state.battleState === "playing"
         && state.playerHp > 0
-        && state.energy >= card.cost
+        && !StatusLayer.has("stun")
+        && (state.echoFreeCardsThisTurn || state.energy >= card.cost)
         && card.combatState !== "exhausted";
     },
 
@@ -606,6 +736,12 @@
         return { effectMultiplier, visualEffectValue, amplified: true };
       }
 
+      if (card.type === "energy_surge") {
+        state.nextTurnEnergyBonus = (state.nextTurnEnergyBonus || 0) + 1;
+        if (!state.buffs.includes("energy-surge-next-turn")) state.buffs.push("energy-surge-next-turn");
+        return { effectMultiplier, visualEffectValue: 1, amplified: false, energySurge: true };
+      }
+
       effectMultiplier = state.nextCardEffectMultiplier;
       state.nextCardEffectMultiplier = 1;
       state.epicCardStatus = { ...(state.epicCardStatus || {}), nextCardDouble: false };
@@ -614,7 +750,7 @@
       if (state.crimsonPactActive && !hasCrimsonPact) state.crimsonPactActive = false;
       let rawValue = card.value * effectMultiplier;
       if (card.type === "attack" && state.attackCardsDoubleThisTurn) rawValue *= 2;
-      if (hasCrimsonPact && (card.type === "attack" || card.type === "heal")) rawValue += 3;
+      if (hasCrimsonPact && card.type === "attack") rawValue += 3;
       const adjustedValue = card.type === "attack" && StatusLayer.has("weak")
         ? Math.max(0, rawValue - 2)
         : rawValue;
@@ -626,6 +762,13 @@
         finalValue -= enemyArmorBlocked;
       }
       visualEffectValue = Game.applyCardEffect(card.type, finalValue);
+      if (card.type === "attack" && visualEffectValue > 0 && state.crimsonPactLifestealReady) {
+        state.lastCrimsonLifesteal = Game.healPlayer(visualEffectValue);
+        state.crimsonPactLifestealReady = false;
+        state.buffs = state.buffs.filter(buff => buff !== "crimson-lifesteal");
+      } else {
+        state.lastCrimsonLifesteal = 0;
+      }
       EnemyLayer.syncHp();
       state.lastEnemyArmorBlocked = enemyArmorBlocked;
       if (card.type === "attack" && visualEffectValue > 0 && EnemyLayer.hasAbility("thorns")) {
@@ -679,15 +822,68 @@
     }
   };
 
-  function drawCards(amount = 3) {
+  function drawOneCard() {
     const state = StateLayer.state;
-    for (let i = 0; i < amount; i++) {
-      RuleLayer.handleDeckEmpty();
-      if (state.deck.length === 0) break;
-      const card = state.deck.pop();
-      card.combatState = "unused";
-      state.hand.push(card);
+    RuleLayer.handleDeckEmpty();
+    if (state.deck.length === 0) return null;
+    const card = state.deck.pop();
+    card.combatState = "unused";
+    state.hand.push(card);
+    return card;
+  }
+
+  function drawMatchingCard(predicate) {
+    const state = StateLayer.state;
+    RuleLayer.handleDeckEmpty();
+    if (state.deck.length === 0) return null;
+
+    for (let index = state.deck.length - 1; index >= 0; index--) {
+      const card = state.deck[index];
+      if (!predicate(card)) continue;
+      const [matchedCard] = state.deck.splice(index, 1);
+      matchedCard.combatState = "unused";
+      state.hand.push(matchedCard);
+      return matchedCard;
     }
+
+    return null;
+  }
+
+  function drawPearlBoxCards(amount = Game.baseDrawCount || 4) {
+    const state = StateLayer.state;
+    const targetAttackCount = 4;
+    const totalDraw = Math.max(amount, targetAttackCount);
+    let drawn = 0;
+    let attackDrawn = 0;
+
+    for (let i = 0; i < targetAttackCount; i++) {
+      const card = drawMatchingCard(card => card.type === "attack");
+      if (!card) break;
+      drawn += 1;
+      attackDrawn += 1;
+    }
+
+    while (drawn < totalDraw) {
+      const card = drawOneCard();
+      if (!card) break;
+      drawn += 1;
+      if (card.type === "attack") attackDrawn += 1;
+    }
+
+    state.pearlBoxNextDraw = false;
+    state.buffs = state.buffs.filter(buff => buff !== "pearl-box-next-draw");
+    state.pearlBoxLastAttackDrawn = attackDrawn;
+    if (attackDrawn >= 4) {
+      const before = state.godPower || 0;
+      state.godPower = Math.min(state.godPowerMax || 1, before + 1);
+      state.pearlBoxGodPowerRestored = state.godPower - before;
+    } else {
+      state.pearlBoxGodPowerRestored = 0;
+    }
+  }
+
+  function drawCards(amount = Game.baseDrawCount || 4) {
+    for (let i = 0; i < amount; i++) drawOneCard();
   }
 
   function startTurn() {
@@ -696,19 +892,24 @@
 
     state.shuffleTriggeredThisTurn = false;
     state.statusTickResult = { bleedDamage: 0, poison: null };
+    state.pearlBoxLastAttackDrawn = 0;
+    state.pearlBoxGodPowerRestored = 0;
     const bleedDamage = StatusLayer.tickBleed();
     if (bleedDamage > 0) {
       state.statusTickResult.bleedDamage = RuleLayer.applyPlayerDamage(bleedDamage, { statusType: "bleed" });
     }
     if (state.crimsonPactActive && !StatusLayer.has("bleed")) {
       state.crimsonPactActive = false;
+      state.crimsonPactLifestealReady = false;
       state.buffs = state.buffs.filter(buff => buff !== "crimson-pact");
+      state.buffs = state.buffs.filter(buff => buff !== "crimson-lifesteal");
     }
     if (state.battleState === "gameover") return { bleedDamage, defeated: true };
 
     state.turnEnergyLimit = RuleLayer.currentEnergyLimit();
     state.energy = state.turnEnergyLimit;
     state.nextTurnEnergyBonus = 0;
+    state.buffs = state.buffs.filter(buff => buff !== "energy-surge-next-turn");
     if (StatusLayer.has("confuse")) {
       state.turnEnergyLimit = Math.max(0, state.turnEnergyLimit - 1);
       state.energy = Math.min(state.energy, state.turnEnergyLimit);
@@ -717,7 +918,8 @@
       state.turnEnergyLimit = 0;
       state.energy = 0;
     }
-    drawCards(3);
+    if (state.pearlBoxNextDraw) drawPearlBoxCards(Game.baseDrawCount || 4);
+    else drawCards(Game.baseDrawCount || 4);
 
     const pressureLevel = TempoLayer.update();
     const tempoDamage = TempoLayer.turnDamage();
@@ -729,7 +931,14 @@
     EnemyLayer.generateIntent();
 
     emit("onTurnStart", { pressureLevel, tempoDamage, bleedDamage: state.statusTickResult.bleedDamage, state });
-    return { pressureLevel, tempoDamage, bleedDamage: state.statusTickResult.bleedDamage, shuffleTriggered: state.shuffleTriggeredThisTurn };
+    return {
+      pressureLevel,
+      tempoDamage,
+      bleedDamage: state.statusTickResult.bleedDamage,
+      shuffleTriggered: state.shuffleTriggeredThisTurn,
+      pearlBoxAttackDrawn: state.pearlBoxLastAttackDrawn || 0,
+      pearlBoxGodPowerRestored: state.pearlBoxGodPowerRestored || 0
+    };
   }
 
   function playCard(index) {
@@ -741,14 +950,18 @@
       return { ok: false, reason: card && state.energy < card.cost ? "energy" : "invalid", card };
     }
 
+    EnemyLayer.recordPlayerCardUse(card);
     emit("onCardPlay", { card, index, state });
     state.lastThornDamage = 0;
     state.lastEnemyArmorBlocked = 0;
-    state.energy -= card.cost;
+    state.lastCrimsonLifesteal = 0;
+    const energyFree = Boolean(state.echoFreeCardsThisTurn);
+    if (!energyFree) state.energy -= card.cost;
 
     const effect = RuleLayer.applyCardEffect(card);
     const [playedCard] = state.hand.splice(index, 1);
     RuleLayer.exhaustCard(playedCard);
+    const phaseTransition = EnemyLayer.checkSkeletonKingPhaseTransition();
 
     const selfDamage = RuleLayer.selfDamageOnPlay();
     const actualSelfDamage = selfDamage > 0 ? RuleLayer.applyPlayerDamage(selfDamage) : 0;
@@ -762,9 +975,13 @@
       effectMultiplier: effect.effectMultiplier,
       visualEffectValue: effect.visualEffectValue,
       amplified: effect.amplified,
+      energySurge: effect.energySurge || false,
+      energyFree,
       selfDamage: actualSelfDamage,
       thornDamage: state.lastThornDamage || 0,
-      enemyArmorBlocked: state.lastEnemyArmorBlocked || 0
+      enemyArmorBlocked: state.lastEnemyArmorBlocked || 0,
+      crimsonLifesteal: state.lastCrimsonLifesteal || 0,
+      phaseTransition
     };
   }
 
@@ -795,8 +1012,10 @@
 
     if (skillId === "echo" || card.type === "amplify") {
       state.nextCardEffectMultiplier = 2;
+      state.echoFreeCardsThisTurn = true;
       state.epicCardStatus = { ...(state.epicCardStatus || {}), nextCardDouble: true };
       if (!state.buffs.includes("double-next-card")) state.buffs.push("double-next-card");
+      if (!state.buffs.includes("echo-free-cards")) state.buffs.push("echo-free-cards");
     }
 
     if (skillId === "dimensional_blade") {
@@ -806,6 +1025,7 @@
 
     if (skillId === "fate_barrier") {
       const oldShield = state.playerShield;
+      state.playerShield += 5;
       state.playerShield *= 2;
       const poison = StatusLayer.ensure().poison;
       poison.stacks = [];
@@ -816,7 +1036,9 @@
     if (skillId === "crimson_pact") {
       StatusLayer.apply("bleed", 1);
       state.crimsonPactActive = true;
+      state.crimsonPactLifestealReady = true;
       if (!state.buffs.includes("crimson-pact")) state.buffs.push("crimson-pact");
+      if (!state.buffs.includes("crimson-lifesteal")) state.buffs.push("crimson-lifesteal");
     }
 
     if (skillId === "supreme_mana") {
@@ -824,8 +1046,40 @@
       state.epicSkillUsedThisBattle = { ...(state.epicSkillUsedThisBattle || {}), supreme_mana: true };
     }
 
+    let epicEffectResult = null;
+
+    if (skillId === "fate_crystal") {
+      const spentEnergy = Math.max(0, state.energy || 0);
+      const effectiveEnergy = Math.min(4, spentEnergy);
+      state.energy = 0;
+      epicEffectResult = { spentEnergy, damage: 0, heal: 0, block: 0 };
+
+      if (effectiveEnergy >= 4) {
+        epicEffectResult.damage = Game.applyCardEffect("attack", 50);
+        epicEffectResult.heal = Game.healPlayer(10);
+        epicEffectResult.block = Game.applyCardEffect("block", 5);
+      } else if (effectiveEnergy === 3) {
+        epicEffectResult.damage = Game.applyCardEffect("attack", 30);
+        epicEffectResult.heal = Game.healPlayer(10);
+      } else if (effectiveEnergy === 2) {
+        epicEffectResult.damage = Game.applyCardEffect("attack", 35);
+      } else if (effectiveEnergy === 1) {
+        epicEffectResult.heal = Game.healPlayer(6);
+        epicEffectResult.block = Game.applyCardEffect("block", 10);
+      }
+      EnemyLayer.syncHp();
+    }
+
+    if (skillId === "pearl_box") {
+      state.pearlBoxNextDraw = true;
+      if (!state.buffs.includes("pearl-box-next-draw")) state.buffs.push("pearl-box-next-draw");
+      epicEffectResult = { nextDrawAttackPriority: true };
+    }
+
     emit("onEpicCardUse", { card, index, skillId, godCost, state });
-    return { ok: true, card, skillId, godCost };
+    const phaseTransition = EnemyLayer.checkSkeletonKingPhaseTransition();
+    if (state.battleState !== "gameover" && state.enemyHp <= 0) emit("enemyDefeated");
+    return { ok: true, card, skillId, godCost, epicEffectResult, phaseTransition };
   }
 
   function discardHand() {
@@ -888,6 +1142,8 @@
     if (state.playerHp <= 0 || state.battleState !== "playing") return null;
 
     const poisonResult = StatusLayer.tickPoison();
+    state.echoFreeCardsThisTurn = false;
+    state.buffs = state.buffs.filter(buff => buff !== "echo-free-cards");
     state.statusTickResult = { ...(state.statusTickResult || {}), poison: poisonResult };
     if (poisonResult.hpDamage > 0) RuleLayer.applyPlayerDamage(poisonResult.hpDamage, { statusType: "poison" });
     if ((poisonResult.shieldLoss > 0 || poisonResult.hpDamage > 0) && EnemyLayer.hasAbility("poisonHeal")) {

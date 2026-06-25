@@ -231,6 +231,9 @@
     const sellPrice = SELL_PRICES[card.rarity] ?? SELL_PRICES.common;
     const [soldCard] = state.deck.splice(index, 1);
     state.gold += sellPrice;
+    if (soldCard?.id === "energy_surge" || soldCard?.type === "energy_surge") {
+      Game.markEnergySurgeObtained();
+    }
     state.shopSellSelection = null;
     if (state.forcedDeckManagement && Game.ui.deckOverloadCount) {
       Game.ui.deckOverloadCount.textContent = Game.totalDeckSize();

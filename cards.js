@@ -13,11 +13,14 @@
     attack: "⚔️",
     block: "🛡️",
     heal: "🧪",
+    energy_surge: "⚡",
     amplify: "✦",
     dimensional_blade: "🗡️",
     fate_barrier: "🛡️",
     crimson_pact: "🩸",
-    supreme_mana: "🌌"
+    supreme_mana: "🌌",
+    fate_crystal: "💎",
+    pearl_box: "🦪"
   };
 
   const cardDefinitions = {
@@ -96,12 +99,26 @@
     return createCard(type, rarity);
   }
 
+  function createEnergySurgeCard() {
+    return {
+      id: "energy_surge",
+      type: "energy_surge",
+      rarity: "rare",
+      name: "能量涌动",
+      cost: 0,
+      value: 1,
+      unique: true,
+      eliteExclusive: true,
+      description: "本卡不消耗能量。下一回合能量 +1"
+    };
+  }
+
   const epicSkillDefinitions = {
     echo: {
       id: "echo",
       type: "amplify",
       name: "回响",
-      description: "下一张攻击、防御或治疗牌的效果 ×2",
+      description: "下一张卡效果 ×2；本回合所有卡牌不消耗能量",
       godCost: 1,
       bossExclusive: true
     },
@@ -116,14 +133,14 @@
       id: "fate_barrier",
       type: "fate_barrier",
       name: "命运壁垒",
-      description: "当前护甲值 ×2，并清除中毒",
+      description: "获得5点护甲，当前护甲值 ×2，并清除中毒",
       godCost: 1
     },
     crimson_pact: {
       id: "crimson_pact",
       type: "crimson_pact",
       name: "猩红契约",
-      description: "自身获得1层流血；流血期间伤害与治疗 +3",
+      description: "自身获得1层流血；流血期间伤害 +3；下一次造成伤害时回复等额生命",
       godCost: 1
     },
     supreme_mana: {
@@ -131,6 +148,20 @@
       type: "supreme_mana",
       name: "无上法力",
       description: "敌方跳过下一回合行动；每场战斗最多1次",
+      godCost: 1
+    },
+    fate_crystal: {
+      id: "fate_crystal",
+      type: "fate_crystal",
+      name: "命运水晶",
+      description: "消耗当前所有能量：4能量=50伤害+10治疗+5护甲；3能量=30伤害+10治疗；2能量=35伤害；1能量=6治疗+10护甲",
+      godCost: 1
+    },
+    pearl_box: {
+      id: "pearl_box",
+      type: "pearl_box",
+      name: "珍珠匣子",
+      description: "下一回合优先抽攻击牌，至少尝试抽4张攻击牌；若抽到≥4张攻击牌，回复1点神力",
       godCost: 1
     }
   };
@@ -204,6 +235,7 @@
   Game.createCard = createCard;
   Game.createUpgradedCard = createUpgradedCard;
   Game.createRandomCard = createRandomCard;
+  Game.createEnergySurgeCard = createEnergySurgeCard;
   Game.createBossEpicCard = createBossEpicCard;
   Game.createEpicSkill = createEpicSkill;
   Game.createRandomEpicSkill = createRandomEpicSkill;
