@@ -47,7 +47,9 @@
       sold: false
     }));
 
+    Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
     render();
+    Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
     Game.updateDisplay();
   }
 
@@ -116,7 +118,7 @@
       return;
     }
 
-    if ((state.epicCards?.length || 0) >= Game.epicSlotLimit) {
+    if (false && (state.epicCards?.length || 0) >= Game.epicSlotLimit) {
       wrapper.innerHTML = `
         <div class="${Game.cardClass(card)} shop-epic-card">${Game.cardMarkup(card, { price })}</div>
         <div class="epic-sold-out">SLOTS FULL</div>
@@ -146,15 +148,17 @@
     const state = Game.state;
     if (!state.shopOpen || state.forcedDeckManagement || state.epicPurchasedThisRun || state.gold < price) return;
     if (!card || Game.isEpicOwned(card.id || (card.type === "amplify" ? "echo" : card.type))) return;
-    if ((state.epicCards?.length || 0) >= Game.epicSlotLimit) return;
+    if (false && (state.epicCards?.length || 0) >= Game.epicSlotLimit) return;
 
     state.gold -= price;
     const added = Game.addEpicCard(card);
     if (!added) return;
     state.epicPurchasedThisRun = true;
     Game.showCardAcquired(card, sourceElement);
+    Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
     Game.ui.shopMessage.textContent = `史诗卡购买成功：${card.name} 已进入 Slot 4 / Slot 5，不进入普通卡组。本轮回史诗栏已售罄。`;
     render();
+    Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
     Game.updateDisplay();
   }
 

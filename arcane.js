@@ -39,6 +39,7 @@
     const list = container.querySelector(".arcane-card-list");
 
     state.deck.forEach((card, index) => {
+      if (card.isUpgradable === false) return;
       const button = document.createElement("button");
       button.type = "button";
       button.className = `arcane-card-option ${card.rarity}`;
@@ -53,6 +54,7 @@
     const state = Game.state;
     const card = state.deck[index];
     if (state.mapOverlayOpen || state.arcaneUsed || !card || state.gold < UPGRADE_COST) return;
+    if (card.isUpgradable === false) return;
 
     state.gold -= UPGRADE_COST;
     card.baseName = card.baseName || card.name;

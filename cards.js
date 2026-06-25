@@ -20,7 +20,10 @@
     crimson_pact: "🩸",
     supreme_mana: "🌌",
     fate_crystal: "💎",
-    pearl_box: "🦪"
+    pearl_box: "🦪",
+    trample: "🐾",
+    spring_flow: "🌊",
+    arrogance: "👑"
   };
 
   const cardDefinitions = {
@@ -107,6 +110,7 @@
       name: "能量涌动",
       cost: 0,
       value: 1,
+      isUpgradable: false,
       unique: true,
       eliteExclusive: true,
       description: "本卡不消耗能量。下一回合能量 +1"
@@ -162,6 +166,27 @@
       type: "pearl_box",
       name: "珍珠匣子",
       description: "下一回合优先抽攻击牌，至少尝试抽4张攻击牌；若抽到≥4张攻击牌，回复1点神力",
+      godCost: 1
+    },
+    trample: {
+      id: "trample",
+      type: "trample",
+      name: "践踏",
+      description: "破坏双方所有护甲，并对敌人造成被破坏护甲总值的伤害。若护甲损耗<10，自己受到3点伤害；否则获得5点护甲",
+      godCost: 1
+    },
+    spring_flow: {
+      id: "spring_flow",
+      type: "spring_flow",
+      name: "泉流",
+      description: "本回合所有治疗卡不消耗能量。每次恢复生命时，获得恢复量一半（向上取整）的护甲",
+      godCost: 1
+    },
+    arrogance: {
+      id: "arrogance",
+      type: "arrogance",
+      name: "狂妄",
+      description: "必须作为本回合第一张卡使用。消耗全部神力，清除负面状态；本场能量-1。本回合前两张使用卡额外造成28/42伤害",
       godCost: 1
     }
   };

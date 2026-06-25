@@ -118,25 +118,94 @@
     }, 1200);
   }
 
-  function playBossPhaseTransitionEffect(transition = {}) {
+  async function playPhaseFreezeEffect() {
     const enemyElement = Game.ui.enemyCharacter;
     const battleScreen = Game.ui.battleScreen;
-    const messageElement = Game.ui.message;
+    const overlay = setBossCinematicText("", "");
+
+    overlay.hidden = false;
+    overlay.className = "boss-cinematic-overlay skeleton-phase-freeze active";
+    document.body.classList.add("boss-phase-low-shake");
+    battleScreen?.classList.add("boss-phase-freeze-screen");
+
     if (enemyElement) {
-      enemyElement.classList.remove("boss-phase-transition");
+      enemyElement.classList.remove("boss-phase-freeze", "boss-phase-armor-break", "boss-phase-reform");
       void enemyElement.offsetWidth;
-      enemyElement.classList.add("boss-phase-transition", "boss-phase-two-aura");
-      window.setTimeout(() => enemyElement.classList.remove("boss-phase-transition"), 1300);
+      enemyElement.classList.add("boss-phase-freeze");
     }
-    if (battleScreen) {
-      battleScreen.classList.remove("boss-phase-screen-pulse");
-      void battleScreen.offsetWidth;
-      battleScreen.classList.add("boss-phase-screen-pulse");
-      window.setTimeout(() => battleScreen.classList.remove("boss-phase-screen-pulse"), 900);
+
+    await wait(520);
+    enemyElement?.classList.remove("boss-phase-freeze");
+    document.body.classList.remove("boss-phase-low-shake");
+  }
+
+  async function playArmorBreakEffect() {
+    const enemyElement = Game.ui.enemyCharacter;
+    const battleScreen = Game.ui.battleScreen;
+    const overlay = ensureBossCinematicOverlay();
+
+    overlay.className = "boss-cinematic-overlay skeleton-phase-armor-break active";
+    document.body.classList.add("boss-cinematic-impact-shake");
+    battleScreen?.classList.add("boss-phase-impact-zoom");
+
+    if (enemyElement) {
+      enemyElement.classList.remove("boss-phase-armor-break");
+      void enemyElement.offsetWidth;
+      enemyElement.classList.add("boss-phase-armor-break");
     }
-    if (messageElement && transition.message) {
-      messageElement.textContent = transition.message;
+
+    await wait(760);
+    document.body.classList.remove("boss-cinematic-impact-shake");
+    enemyElement?.classList.remove("boss-phase-armor-break");
+  }
+
+  async function playReformEffect() {
+    const enemyElement = Game.ui.enemyCharacter;
+    const battleScreen = Game.ui.battleScreen;
+    const overlay = ensureBossCinematicOverlay();
+
+    overlay.className = "boss-cinematic-overlay skeleton-phase-reform active";
+    battleScreen?.classList.add("skeleton-phase-two-domain");
+
+    if (enemyElement) {
+      enemyElement.classList.remove("boss-phase-reform");
+      void enemyElement.offsetWidth;
+      enemyElement.classList.add("boss-phase-reform", "boss-phase-two-aura", "skeleton-king-phase-two");
     }
+
+    await wait(920);
+    enemyElement?.classList.remove("boss-phase-reform");
+  }
+
+  async function showPhaseChangeText() {
+    const overlay = setBossCinematicText("骷髅王进入狂暴阶段", "亡灵之王苏醒真正力量");
+    overlay.className = "boss-cinematic-overlay skeleton-phase-title active";
+    await wait(900);
+  }
+
+  async function playSkeletonKingPhaseTransition(transition = {}) {
+    const overlay = ensureBossCinematicOverlay();
+    const battleScreen = Game.ui.battleScreen;
+
+    await playPhaseFreezeEffect();
+    await playArmorBreakEffect();
+    await playReformEffect();
+    await showPhaseChangeText();
+
+    overlay.classList.add("closing");
+    await wait(220);
+    overlay.hidden = true;
+    overlay.className = "boss-cinematic-overlay";
+    battleScreen?.classList.remove("boss-phase-freeze-screen", "boss-phase-impact-zoom");
+    battleScreen?.classList.add("skeleton-phase-two-domain");
+
+    if (Game.ui.message && transition.message) {
+      Game.ui.message.textContent = transition.message;
+    }
+  }
+
+  function playBossPhaseTransitionEffect(transition = {}) {
+    playSkeletonKingPhaseTransition(transition);
   }
 
   async function playBossDeathCinematic(onComplete) {
@@ -175,7 +244,7 @@
     if (!result) return;
     Game.renderHand();
     const shuffleNotice = state.shuffleTriggeredThisTurn
-      ? ` 卡组耗尽，命运重洗第 ${state.shuffleCount} 次：最大能量 -1，出牌自伤 ${state.shuffleCount * 5}。`
+      ? ` 抽牌堆耗尽，弃牌堆洗回抽牌堆：压力升至 ${state.shuffleCount} 级${state.pressureEnergyPenaltyApplied ? "，本场最大能量已削减1点" : ""}。`
       : "";
     const pressureNotice = result.tempoDamage > 0
       ? ` 压力等级 ${result.pressureLevel}：你受到 ${result.tempoDamage} 点持续伤害。`
@@ -265,7 +334,7 @@
       return;
     }
     const shuffleNotice = state.shuffleTriggeredThisTurn
-      ? ` 卡组耗尽，命运重洗第 ${state.shuffleCount} 次：最大能量 -1，出牌自伤 ${state.shuffleCount * 5}。`
+      ? ` 抽牌堆耗尽，弃牌堆洗回抽牌堆：压力升至 ${state.shuffleCount} 级${state.pressureEnergyPenaltyApplied ? "，本场最大能量已削减1点" : ""}。`
       : "";
     const pressureNotice = state.pressureTurnDamage > 0
       ? ` 压力等级 ${state.pressureLevel}：你受到 ${state.pressureTurnDamage} 点持续伤害。`
@@ -306,9 +375,12 @@
     const state = Game.state;
     const ui = Game.ui;
 
+    if (Game.rollbackToBattleCheckpoint?.()) return;
+
     state.playerHp = 0;
     state.gameState = "gameover";
     state.battleState = "gameover";
+    if (ui.reviveCost) ui.reviveCost.textContent = Math.ceil((state.gold || 0) / 2);
     ui.gameoverTurn.textContent = state.totalTurns;
     ui.gameoverKills.textContent = state.completedBattles;
     ui.gameoverProgress.textContent = `第 ${Math.min(state.mapLevel, state.finalMapLevel)} / ${state.finalMapLevel} 层`;
@@ -408,8 +480,8 @@
     ui.battleScreen.hidden = false;
     ui.rewardPanel.hidden = true;
     if (type !== "boss") {
-      ui.battleScreen.classList.remove("boss-battle-atmosphere", "skeleton-king-domain");
-      ui.enemyCharacter?.classList.remove("boss-idle-aura", "skeleton-king-idle", "boss-phase-two-aura");
+      ui.battleScreen.classList.remove("boss-battle-atmosphere", "skeleton-king-domain", "skeleton-phase-two-domain", "boss-phase-freeze-screen", "boss-phase-impact-zoom");
+      ui.enemyCharacter?.classList.remove("boss-idle-aura", "skeleton-king-idle", "boss-phase-two-aura", "skeleton-king-phase-two");
     }
     Game.combatEngine.startBattle(type);
     Game.renderHand();
@@ -536,5 +608,10 @@
   Game.playBossBattleStartEffect = playBossBattleStartEffect;
   Game.playBossDeathCinematic = playBossDeathCinematic;
   Game.playBossPhaseTransitionEffect = playBossPhaseTransitionEffect;
+  Game.playSkeletonKingPhaseTransition = playSkeletonKingPhaseTransition;
+  Game.playPhaseFreezeEffect = playPhaseFreezeEffect;
+  Game.playArmorBreakEffect = playArmorBreakEffect;
+  Game.playReformEffect = playReformEffect;
+  Game.showPhaseChangeText = showPhaseChangeText;
   Game.battle = { startTurn, playCard, enemyAttack, endTurn, returnToMap, startBattle, claimBossReward };
 })();

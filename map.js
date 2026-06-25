@@ -331,6 +331,7 @@
     const state = Game.state;
     const node = findNode(nodeId);
     if (state.battleState !== "map" || !node || node.status !== "current") return;
+    if (["battle", "elite", "boss"].includes(node.type)) Game.createBattleCheckpoint?.();
 
     state.mapStages.flatMap(stage => stage.nodes).forEach(otherNode => {
       if (otherNode.id !== node.id && otherNode.status === "current") otherNode.status = "revealed";

@@ -49,20 +49,8 @@
       state.deck = state.discardPile;
       state.discardPile = [];
       shuffle(state.deck);
-    }
-
-    if (state.deck.length === 0 && state.discardPile.length === 0 && state.hand.length === 0 && state.usedPile?.length > 0) {
-      state.deck = markCardsUnused(state.usedPile);
-      state.usedPile = [];
       state.shuffleCount = (state.shuffleCount || 0) + 1;
       state.shuffleTriggeredThisTurn = true;
-
-      if (state.shuffleCount === 1) {
-        state.turnEnergyLimit = Math.max(1, state.turnEnergyLimit - 1);
-        state.energy = Math.min(state.energy, state.turnEnergyLimit);
-      }
-
-      shuffle(state.deck);
     }
   }
 
@@ -78,16 +66,15 @@
 
   function discardHand() {
     const state = Game.state;
+    state.hand.forEach(card => { card.combatState = "discarded"; });
     state.discardPile.push(...state.hand);
     state.hand = [];
   }
 
   function movePlayedCardToUsed(card) {
     const state = Game.state;
-    if (!state.usedPile) state.usedPile = [];
-    card.combatState = "used";
-    card.combatState = "exhausted";
-    state.usedPile.push(card);
+    card.combatState = "discarded";
+    state.discardPile.push(card);
   }
 
   function consolidateDeck() {

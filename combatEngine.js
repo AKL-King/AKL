@@ -58,9 +58,9 @@
         id: "skeleton_king",
         name: "骷髅王",
         role: "boss",
-        baseHp: 80,
-        baseDamageMin: 8,
-        baseDamageMax: 11,
+        baseHp: 60,
+        baseDamageMin: 6,
+        baseDamageMax: 9,
         statusChance: 1 / 3,
         abilities: ["weightedStatusAI"]
       }
@@ -91,6 +91,7 @@
 
     runHpMultiplier(role) {
       const runIndex = this.runIndex();
+      if (role === "boss" && runIndex <= 1) return 1;
       if (role === "boss") return 1 + 0.3 * runIndex;
       if (role === "elite") return 1 + 0.15 * runIndex;
       return 1 + 0.1 * runIndex;
@@ -98,6 +99,7 @@
 
     runDamageBonus(role) {
       const runIndex = this.runIndex();
+      if (role === "boss" && runIndex <= 1) return 0;
       if (role === "boss") return runIndex * 2;
       if (role === "elite") return Math.floor(runIndex * 1.2);
       return runIndex;
@@ -266,8 +268,8 @@
       const phaseTwo = state.enemyMaxHp > 0 && state.enemyHp <= state.enemyMaxHp * 0.5;
       if (phaseTwo) return this.buildSkeletonKingPhaseTwoIntent(enemy);
 
-      const minDamage = enemy.damageMin || 8;
-      const maxDamage = enemy.damageMax || 11;
+      const minDamage = enemy.damageMin || 6;
+      const maxDamage = enemy.damageMax || 9;
       const rawDamage = Math.floor(Math.random() * (maxDamage - minDamage + 1)) + minDamage;
       const damage = this.scaledIntentDamage(rawDamage);
       const statusChance = enemy.statusChance || 1 / 3;
@@ -293,7 +295,7 @@
       const state = StateLayer.state;
       const armorGain = 6;
       const projectedArmor = (state.enemyArmor || 0) + armorGain;
-      const damage = this.scaledIntentDamage(5 + projectedArmor);
+      const damage = this.scaledIntentDamage(4 + projectedArmor);
       const statusChance = enemy.statusChance || 1 / 3;
       const statusChanceLabel = `${Math.round(statusChance * 100)}%`;
       const statusPreview = Math.random() < 0.5 ? "confuse" : "weak";
@@ -497,18 +499,26 @@
       state.shuffleTriggeredThisTurn = false;
       state.pressureLevel = 0;
       state.pressureTurnDamage = 0;
+      state.pressureEnergyPenaltyApplied = false;
       state.playerAiProfile = { attacks: 0, blocks: 0 };
       state.statusEffects = StatusLayer.createEmpty();
       state.statusTickResult = null;
       state.attackCardsDoubleThisTurn = false;
       state.echoFreeCardsThisTurn = false;
       state.pearlBoxNextDraw = false;
+      state.springFlowActive = false;
+      state.arroganceEnergyPenalty = false;
+      state.arroganceBonusQueue = [];
+      state.cardsPlayedThisTurn = 0;
       state.crimsonPactActive = false;
       state.crimsonPactLifestealReady = false;
       state.skipNextEnemyAction = false;
       state.skeletonKingPhase = 1;
       state.skeletonKingPhaseTwoTriggered = false;
+      state.enemyDefeatHandled = false;
       state.epicSkillUsedThisBattle = {};
+      state.epicSkillsSeenThisBattle = [];
+      state.epicPoolDepletedThisBattle = false;
       state.nextCardEffectMultiplier = 1;
       state.hand = [];
       state.discardPile = [];
@@ -516,6 +526,7 @@
       state.usedCards = state.usedPile;
       state.epicCardStatus = { nextCardDouble: state.nextCardEffectMultiplier === 2 };
       state.battleState = "playing";
+      Game.EpicSkillSystem?.prepareBattleSlots();
     }
   };
 
@@ -525,22 +536,36 @@
       return Math.max(0, state.shuffleCount || 0);
     },
 
+    damageForLevel(level = this.pressure()) {
+      const pressure = Math.max(0, level || 0);
+      if (pressure <= 0) return 0;
+      if (pressure >= 5) return 10;
+      return pressure;
+    },
+
     update() {
       const state = StateLayer.state;
       state.pressureLevel = this.pressure();
+      state.fatigueDamage = this.damageForLevel(state.pressureLevel);
       return state.pressureLevel;
     },
 
+    applyEnergyPenaltyIfNeeded() {
+      const state = StateLayer.state;
+      if ((state.shuffleCount || 0) < 2 || state.pressureEnergyPenaltyApplied) return false;
+      state.pressureEnergyPenaltyApplied = true;
+      state.turnEnergyLimit = RuleLayer.currentEnergyLimit();
+      state.energy = Math.min(state.energy, state.turnEnergyLimit);
+      return true;
+    },
+
     enemyDamageMultiplier() {
-      const pressure = this.update();
-      if (pressure === 2) return 1.05;
-      if (pressure >= 3) return 1.1;
+      this.update();
       return 1;
     },
 
     turnDamage() {
-      const pressure = this.update();
-      return Math.max(0, 3 * pressure - 3);
+      return this.damageForLevel(this.update());
     }
   };
 
@@ -690,8 +715,9 @@
   const RuleLayer = {
     currentEnergyLimit() {
       const state = StateLayer.state;
-      const shufflePenalty = state.shuffleCount >= 1 ? 1 : 0;
-      return Math.max(1, state.maxEnergy - shufflePenalty) + state.nextTurnEnergyBonus;
+      const pressurePenalty = state.pressureEnergyPenaltyApplied ? 1 : 0;
+      const arrogancePenalty = state.arroganceEnergyPenalty ? 1 : 0;
+      return Math.max(1, state.maxEnergy - pressurePenalty - arrogancePenalty) + state.nextTurnEnergyBonus;
     },
 
     canPlay(card) {
@@ -700,13 +726,8 @@
         && state.battleState === "playing"
         && state.playerHp > 0
         && !StatusLayer.has("stun")
-        && (state.echoFreeCardsThisTurn || state.energy >= card.cost)
+        && (state.echoFreeCardsThisTurn || (state.springFlowActive && card.type === "heal") || state.energy >= card.cost)
         && card.combatState !== "exhausted";
-    },
-
-    selfDamageOnPlay() {
-      const state = StateLayer.state;
-      return (state.shuffleCount || 0) * 5;
     },
 
     applyPlayerDamage(amount, options = {}) {
@@ -783,12 +804,10 @@
 
     exhaustCard(card) {
       const state = StateLayer.state;
-      card.combatState = "used";
-      emit("onCardExhaust", { card, state: "used" });
-      card.combatState = "exhausted";
-      state.usedPile.push(card);
-      state.usedCards = state.usedPile;
-      emit("onCardExhaust", { card, state: "exhausted" });
+      card.combatState = "discarded";
+      state.discardPile.push(card);
+      state.usedCards = state.usedPile || [];
+      emit("onCardExhaust", { card, state: "discarded" });
     },
 
     handleDeckEmpty() {
@@ -800,20 +819,10 @@
         state.deck = state.discardPile;
         state.discardPile = [];
         Game.deckSystem.shuffle(state.deck);
-        return false;
-      }
-
-      if (state.hand.length === 0 && state.usedPile.length > 0) {
-        state.deck = Game.deckSystem.markCardsUnused(state.usedPile);
-        state.usedPile = [];
-        state.usedCards = state.usedPile;
         state.shuffleCount += 1;
         state.shuffleTriggeredThisTurn = true;
-        if (state.shuffleCount === 1) {
-          state.turnEnergyLimit = Math.max(1, state.turnEnergyLimit - 1);
-          state.energy = Math.min(state.energy, state.turnEnergyLimit);
-        }
-        Game.deckSystem.shuffle(state.deck);
+        TempoLayer.update();
+        TempoLayer.applyEnergyPenaltyIfNeeded();
         emit("onShuffle", { shuffleCount: state.shuffleCount, state });
         return true;
       }
@@ -894,6 +903,7 @@
     state.statusTickResult = { bleedDamage: 0, poison: null };
     state.pearlBoxLastAttackDrawn = 0;
     state.pearlBoxGodPowerRestored = 0;
+    state.cardsPlayedThisTurn = 0;
     const bleedDamage = StatusLayer.tickBleed();
     if (bleedDamage > 0) {
       state.statusTickResult.bleedDamage = RuleLayer.applyPlayerDamage(bleedDamage, { statusType: "bleed" });
@@ -920,6 +930,7 @@
     }
     if (state.pearlBoxNextDraw) drawPearlBoxCards(Game.baseDrawCount || 4);
     else drawCards(Game.baseDrawCount || 4);
+    Game.EpicSkillSystem?.refillSlots();
 
     const pressureLevel = TempoLayer.update();
     const tempoDamage = TempoLayer.turnDamage();
@@ -955,18 +966,21 @@
     state.lastThornDamage = 0;
     state.lastEnemyArmorBlocked = 0;
     state.lastCrimsonLifesteal = 0;
-    const energyFree = Boolean(state.echoFreeCardsThisTurn);
+    const energyFree = Boolean(state.echoFreeCardsThisTurn || (state.springFlowActive && card.type === "heal"));
     if (!energyFree) state.energy -= card.cost;
 
     const effect = RuleLayer.applyCardEffect(card);
+    let arroganceBonusDamage = 0;
+    if ((state.arroganceBonusQueue || []).length > 0) {
+      arroganceBonusDamage = state.arroganceBonusQueue.shift();
+      Game.applyCardEffect("attack", arroganceBonusDamage);
+      EnemyLayer.syncHp();
+    }
     const [playedCard] = state.hand.splice(index, 1);
     RuleLayer.exhaustCard(playedCard);
-    const phaseTransition = EnemyLayer.checkSkeletonKingPhaseTransition();
-
-    const selfDamage = RuleLayer.selfDamageOnPlay();
-    const actualSelfDamage = selfDamage > 0 ? RuleLayer.applyPlayerDamage(selfDamage) : 0;
-
-    if (state.battleState !== "gameover" && state.enemyHp <= 0) emit("enemyDefeated");
+    state.cardsPlayedThisTurn = (state.cardsPlayedThisTurn || 0) + 1;
+    const phaseTransition = state.enemyHp > 0 ? EnemyLayer.checkSkeletonKingPhaseTransition() : null;
+    resolveEnemyDefeat();
     TempoLayer.update();
 
     return {
@@ -977,7 +991,9 @@
       amplified: effect.amplified,
       energySurge: effect.energySurge || false,
       energyFree,
-      selfDamage: actualSelfDamage,
+      arroganceBonusDamage,
+      springFlowArmor: state.lastSpringFlowArmor || 0,
+      selfDamage: 0,
       thornDamage: state.lastThornDamage || 0,
       enemyArmorBlocked: state.lastEnemyArmorBlocked || 0,
       crimsonLifesteal: state.lastCrimsonLifesteal || 0,
@@ -991,10 +1007,16 @@
       return { ok: false, reason: "state" };
     }
 
-    const card = state.epicCards?.[index];
+    const card = state.epicSlots?.[index];
     if (!card) return { ok: false, reason: "empty-slot" };
+    const skillId = card.id || (card.type === "amplify" ? "echo" : card.type);
+    if (skillId === "arrogance" && (state.cardsPlayedThisTurn || 0) > 0) {
+      return { ok: false, reason: "arrogance-first-card", card, message: "狂妄已被限制：必须作为本回合第一张卡使用" };
+    }
 
-    const godCost = Number.isFinite(card.godCost) ? card.godCost : 1;
+    const godCost = skillId === "arrogance"
+      ? Math.max(1, state.godPower || 0)
+      : (Number.isFinite(card.godCost) ? card.godCost : 1);
     const canUseGodPower = Game.GodPowerSystem
       ? Game.GodPowerSystem.canUse(godCost)
       : state.godPower >= godCost;
@@ -1008,8 +1030,20 @@
     } else {
       state.godPower -= godCost;
     }
-    const skillId = card.id || (card.type === "amplify" ? "echo" : card.type);
 
+    const finishEpicUse = (epicEffectResult = null, options = {}) => {
+      emit("onEpicCardUse", { card, index, skillId, godCost, state });
+      state.cardsPlayedThisTurn = (state.cardsPlayedThisTurn || 0) + 1;
+      Game.EpicSkillSystem?.markSlotUsed(index);
+      const refilledSlots = state.battleState === "playing"
+        ? (Game.EpicSkillSystem?.refillSlots() || 0)
+        : 0;
+      const phaseTransition = !options.skipPhaseTransition && state.enemyHp > 0
+        ? EnemyLayer.checkSkeletonKingPhaseTransition()
+        : null;
+      resolveEnemyDefeat();
+      return { ok: true, card, skillId, godCost, epicEffectResult, refilledSlots, phaseTransition };
+    };
     if (skillId === "echo" || card.type === "amplify") {
       state.nextCardEffectMultiplier = 2;
       state.echoFreeCardsThisTurn = true;
@@ -1056,13 +1090,16 @@
 
       if (effectiveEnergy >= 4) {
         epicEffectResult.damage = Game.applyCardEffect("attack", 50);
+        if (resolveEnemyDefeat()) return finishEpicUse(epicEffectResult, { skipPhaseTransition: true });
         epicEffectResult.heal = Game.healPlayer(10);
         epicEffectResult.block = Game.applyCardEffect("block", 5);
       } else if (effectiveEnergy === 3) {
         epicEffectResult.damage = Game.applyCardEffect("attack", 30);
+        if (resolveEnemyDefeat()) return finishEpicUse(epicEffectResult, { skipPhaseTransition: true });
         epicEffectResult.heal = Game.healPlayer(10);
       } else if (effectiveEnergy === 2) {
         epicEffectResult.damage = Game.applyCardEffect("attack", 35);
+        if (resolveEnemyDefeat()) return finishEpicUse(epicEffectResult, { skipPhaseTransition: true });
       } else if (effectiveEnergy === 1) {
         epicEffectResult.heal = Game.healPlayer(6);
         epicEffectResult.block = Game.applyCardEffect("block", 10);
@@ -1076,14 +1113,67 @@
       epicEffectResult = { nextDrawAttackPriority: true };
     }
 
-    emit("onEpicCardUse", { card, index, skillId, godCost, state });
-    const phaseTransition = EnemyLayer.checkSkeletonKingPhaseTransition();
-    if (state.battleState !== "gameover" && state.enemyHp <= 0) emit("enemyDefeated");
-    return { ok: true, card, skillId, godCost, epicEffectResult, phaseTransition };
+    if (skillId === "trample") {
+      const playerArmorDestroyed = Math.max(0, state.playerShield || 0);
+      const enemyArmorDestroyed = Math.max(0, state.enemyArmor || 0);
+      const totalArmorDestroyed = playerArmorDestroyed + enemyArmorDestroyed;
+      state.playerShield = 0;
+      state.enemyArmor = 0;
+      const damage = Game.applyCardEffect("attack", totalArmorDestroyed);
+      if (resolveEnemyDefeat()) {
+        epicEffectResult = { playerArmorDestroyed, enemyArmorDestroyed, totalArmorDestroyed, damage, backlash: 0, bonusArmor: 0 };
+        return finishEpicUse(epicEffectResult, { skipPhaseTransition: true });
+      }
+      let backlash = 0;
+      let bonusArmor = 0;
+      if (totalArmorDestroyed < 10) {
+        backlash = RuleLayer.applyPlayerDamage(3);
+      } else {
+        bonusArmor = 5;
+        state.playerShield += bonusArmor;
+        Game.triggerCardEffect?.("block", bonusArmor);
+      }
+      EnemyLayer.syncHp();
+      epicEffectResult = { playerArmorDestroyed, enemyArmorDestroyed, totalArmorDestroyed, damage, backlash, bonusArmor };
+    }
+
+    if (skillId === "spring_flow") {
+      state.springFlowActive = true;
+      if (!state.buffs.includes("spring-flow")) state.buffs.push("spring-flow");
+      epicEffectResult = { healCardsFree: true, healToArmor: true };
+    }
+
+    if (skillId === "arrogance") {
+      state.godPower = 0;
+      state.arroganceEnergyPenalty = true;
+      state.turnEnergyLimit = RuleLayer.currentEnergyLimit();
+      state.energy = Math.min(state.energy, state.turnEnergyLimit);
+      state.statusEffects = StatusLayer.createEmpty();
+      state.arroganceBonusQueue = [28, 42];
+      state.buffs = state.buffs.filter(buff => !["arrogance-window"].includes(buff));
+      state.buffs.push("arrogance-window");
+      epicEffectResult = { bonusQueue: [...state.arroganceBonusQueue], energyPenalty: 1, clearedStatuses: true };
+    }
+
+    return finishEpicUse(epicEffectResult);
+  }
+
+  function resolveEnemyDefeat() {
+    const state = StateLayer.state;
+    if (state.enemyHp > 0) return false;
+    if (state.enemyDefeatHandled) return true;
+    if (state.battleState !== "playing") return true;
+    if (state.battleState === "gameover") return true;
+    state.enemyDefeatHandled = true;
+    state.enemyHp = 0;
+    EnemyLayer.syncHp();
+    emit("enemyDefeated", { state, enemy: state.enemy });
+    return true;
   }
 
   function discardHand() {
     const state = StateLayer.state;
+    state.hand.forEach(card => { card.combatState = "discarded"; });
     state.discardPile.push(...state.hand);
     state.hand = [];
   }
@@ -1116,7 +1206,7 @@
     const blockedDamage = Math.min(state.playerShield, enemyDamage);
     const hpDamage = enemyDamage - blockedDamage;
 
-    state.playerShield = 0;
+    state.playerShield = Math.max(0, state.playerShield - blockedDamage);
     const actualHpDamage = RuleLayer.applyPlayerDamage(hpDamage);
     const appliedStatuses = [];
 
@@ -1144,6 +1234,10 @@
     const poisonResult = StatusLayer.tickPoison();
     state.echoFreeCardsThisTurn = false;
     state.buffs = state.buffs.filter(buff => buff !== "echo-free-cards");
+    state.springFlowActive = false;
+    state.buffs = state.buffs.filter(buff => buff !== "spring-flow");
+    state.arroganceBonusQueue = [];
+    state.buffs = state.buffs.filter(buff => buff !== "arrogance-window");
     state.statusTickResult = { ...(state.statusTickResult || {}), poison: poisonResult };
     if (poisonResult.hpDamage > 0) RuleLayer.applyPlayerDamage(poisonResult.hpDamage, { statusType: "poison" });
     if ((poisonResult.shieldLoss > 0 || poisonResult.hpDamage > 0) && EnemyLayer.hasAbility("poisonHeal")) {
@@ -1194,6 +1288,7 @@
     startTurn,
     playCard,
     useEpicCard,
+    resolveEnemyDefeat,
     endTurn,
     enemyAttack,
     getPressureLevel: () => TempoLayer.pressure()

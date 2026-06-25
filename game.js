@@ -5,7 +5,7 @@
   const CHAPTER_SAVE_KEY = "fate-gate-chapter-progress-v1";
   const MAX_DECK_SIZE = 50;
   const INITIAL_GOLD = 200;
-  const EPIC_SLOT_LIMIT = 2;
+  const EPIC_SLOT_LIMIT = 3;
 
   function createEpicRegistry(ownedIds = []) {
     const ownedSet = new Set(ownedIds);
@@ -48,12 +48,17 @@
     shuffleTriggeredThisTurn: false,
     pressureLevel: 0,
     pressureTurnDamage: 0,
+    pressureEnergyPenaltyApplied: false,
     nextCardEffectMultiplier: 1,
     attackCardsDoubleThisTurn: false,
     echoFreeCardsThisTurn: false,
     pearlBoxNextDraw: false,
     pearlBoxLastAttackDrawn: 0,
     pearlBoxGodPowerRestored: 0,
+    springFlowActive: false,
+    arroganceEnergyPenalty: false,
+    arroganceBonusQueue: [],
+    cardsPlayedThisTurn: 0,
     crimsonPactActive: false,
     crimsonPactLifestealReady: false,
     skipNextEnemyAction: false,
@@ -70,6 +75,9 @@
     statusTickResult: null,
     epicRegistry: createEpicRegistry([]),
     epicCards: [],
+    epicSlots: [],
+    epicSkillsSeenThisBattle: [],
+    epicPoolDepletedThisBattle: false,
     initialEpicOptions: [],
     initialEpicSelected: false,
     epicPurchasedThisRun: false,
@@ -86,6 +94,7 @@
     shopOpen: false,
     forcedDeckManagement: false,
     pendingBattleType: null,
+    battleCheckpoint: null,
     shopType: "normal",
     shopOffers: [],
     shopSellSelection: null,
@@ -117,6 +126,7 @@
     battlePressureLevel: document.getElementById("battle-pressure-level"),
     battleShuffleCount: document.getElementById("battle-shuffle-count"),
     battleFatigueDamage: document.getElementById("battle-fatigue-damage"),
+    battleEnergyPenalty: document.getElementById("battle-energy-penalty"),
     playerHp: document.getElementById("player-hp"),
     playerMaxHp: document.getElementById("player-max-hp"),
     gold: document.getElementById("gold"),
@@ -211,7 +221,9 @@
     gameoverTurn: document.getElementById("gameover-turn"),
     gameoverKills: document.getElementById("gameover-kills"),
     gameoverProgress: document.getElementById("gameover-progress"),
-    restartGame: document.getElementById("restart-game")
+    reviveCost: document.getElementById("revive-cost"),
+    restartGame: document.getElementById("restart-game"),
+    reviveGame: document.getElementById("revive-game")
   };
 
   Game.maxDeckSize = MAX_DECK_SIZE;
@@ -240,7 +252,10 @@
   Game.splitEpicCardsFromDeck = function (cards = []) {
     return cards.reduce((result, card) => {
       if (card?.rarity === "epic" || card?.bossExclusive || card?.isEpicSkill) {
-        if (result.epicCards.length < EPIC_SLOT_LIMIT) result.epicCards.push(Game.normalizeEpicSkill(card));
+        const normalized = Game.normalizeEpicSkill(card);
+        if (normalized && !result.epicCards.some(epicCard => epicCard.id === normalized.id)) {
+          result.epicCards.push(normalized);
+        }
       } else {
         result.deck.push({ ...card });
       }
@@ -251,8 +266,9 @@
   Game.addEpicCard = function (card) {
     const state = Game.state;
     const normalized = Game.normalizeEpicSkill(card);
-    if (!normalized || state.epicCards.length >= EPIC_SLOT_LIMIT) return false;
+    if (!normalized) return false;
     if (Game.isEpicOwned(normalized.id)) return false;
+    state.epicCards = state.epicCards || [];
     state.epicCards.push(normalized);
     Game.markEpicOwned(normalized.id);
     return true;
@@ -437,7 +453,7 @@
         deck: state.deck,
         hand: state.hand,
         discardPile: state.discardPile,
-        usedCards: state.usedPile,
+        usedCards: [],
         shuffleCount: state.shuffleCount,
         fatigueDamage: Game.renderFatigueDamage()
       };
@@ -502,6 +518,88 @@
     normalize: Game.normalizeEpicSkill,
     add: Game.addEpicCard,
 
+    ownedPool() {
+      return (Game.state.epicCards || [])
+        .map(card => Game.normalizeEpicSkill(card))
+        .filter(Boolean);
+    },
+
+    ensureSlots() {
+      const state = Game.state;
+      state.epicSlots = Array.isArray(state.epicSlots) ? state.epicSlots : [];
+      while (state.epicSlots.length < EPIC_SLOT_LIMIT) state.epicSlots.push(null);
+      if (state.epicSlots.length > EPIC_SLOT_LIMIT) state.epicSlots.length = EPIC_SLOT_LIMIT;
+      state.epicSkillsSeenThisBattle = Array.isArray(state.epicSkillsSeenThisBattle)
+        ? state.epicSkillsSeenThisBattle
+        : [];
+      return state.epicSlots;
+    },
+
+    prepareBattleSlots() {
+      const state = Game.state;
+      state.epicSlots = Array.from({ length: EPIC_SLOT_LIMIT }, () => null);
+      state.epicSkillsSeenThisBattle = [];
+      state.epicPoolDepletedThisBattle = false;
+      return this.refillSlots();
+    },
+
+    availableForBattle() {
+      const state = Game.state;
+      this.ensureSlots();
+      const seen = new Set(state.epicSkillsSeenThisBattle || []);
+      const active = new Set((state.epicSlots || []).filter(Boolean).map(card => card.id));
+      return this.ownedPool().filter(card => !seen.has(card.id) && !active.has(card.id));
+    },
+
+    drawNextSkillForSlot(index) {
+      const state = Game.state;
+      this.ensureSlots();
+      if (state.epicSlots[index]) return state.epicSlots[index];
+      const available = this.availableForBattle();
+      if (available.length === 0) {
+        state.epicPoolDepletedThisBattle = true;
+        return null;
+      }
+      const card = available[Math.floor(Math.random() * available.length)];
+      state.epicSlots[index] = card;
+      state.epicSkillsSeenThisBattle.push(card.id);
+      return card;
+    },
+
+    refillSlots() {
+      const state = Game.state;
+      const slots = this.ensureSlots();
+      let refilled = 0;
+      slots.forEach((card, index) => {
+        if (!card && this.drawNextSkillForSlot(index)) refilled += 1;
+      });
+      state.epicPoolDepletedThisBattle = this.availableForBattle().length === 0
+        && state.epicSlots.some(slotCard => !slotCard);
+      this.renderCardsUI();
+      this.renderStatusUI();
+      return refilled;
+    },
+
+    markSlotUsed(index) {
+      const state = Game.state;
+      this.ensureSlots();
+      const card = state.epicSlots[index];
+      if (!card) return null;
+      state.epicSkillUsedThisBattle = {
+        ...(state.epicSkillUsedThisBattle || {}),
+        [card.id]: true
+      };
+      state.epicSlots[index] = null;
+      return card;
+    },
+
+    isDepleted() {
+      const state = Game.state;
+      return this.availableForBattle().length === 0
+        && this.ensureSlots().some(card => !card)
+        && (state.epicSkillsSeenThisBattle || []).length > 0;
+    },
+
     status(card) {
       const state = Game.state;
       if (!card) return { key: "empty", label: "空槽" };
@@ -516,7 +614,7 @@
     },
 
     canUse(index) {
-      const card = Game.state.epicCards?.[index];
+      const card = Game.state.epicSlots?.[index];
       return this.status(card).key === "ready";
     },
 
@@ -531,12 +629,21 @@
 
       ui.epicSkillSlots.innerHTML = "";
       for (let index = 0; index < EPIC_SLOT_LIMIT; index++) {
-        const card = state.epicCards[index];
+        this.ensureSlots();
+        const card = state.epicSlots[index];
         const skillStatus = this.status(card);
         const slot = document.createElement(card ? "button" : "div");
         slot.className = card
           ? `${Game.cardClass(card)} epic-skill-card ${skillStatus.key}`
           : "epic-skill-empty";
+
+        if (!card) {
+          const depleted = this.isDepleted();
+          slot.classList.toggle("depleted", depleted);
+          slot.innerHTML = `<span class="epic-slot-label">Slot ${index + 1}</span><strong>${depleted ? "史诗卡已用尽" : "空槽位"}</strong><small>${depleted ? "本场战斗没有可补给史诗卡" : "等待史诗补给"}</small>`;
+          ui.epicSkillSlots.appendChild(slot);
+          continue;
+        }
 
         if (!card) {
           slot.innerHTML = `<span class="epic-slot-label">Slot ${index + 4}</span><strong>空槽位</strong><small>等待获得史诗技能</small>`;
@@ -545,13 +652,16 @@
         }
 
         slot.type = "button";
-        slot.innerHTML = `<span class="epic-slot-label">Slot ${index + 4}</span><span class="epic-skill-state ${skillStatus.key}">${skillStatus.label}</span>${Game.cardMarkup(card)}`;
+        slot.innerHTML = `<span class="epic-slot-label">Slot ${index + 1}</span><span class="epic-skill-state ${skillStatus.key}">${skillStatus.label}</span>${Game.cardMarkup(card)}`;
         const cost = Number.isFinite(card.godCost) ? card.godCost : 1;
         slot.disabled = skillStatus.key !== "ready";
         slot.title = skillStatus.key === "ready" ? "消耗神力发动史诗技能" : `${card.name}：${skillStatus.label}`;
         slot.addEventListener("click", () => {
           const result = this.use(index);
-          if (!result?.ok) return;
+          if (!result?.ok) {
+            if (result?.message) Game.ui.message.textContent = result.message;
+            return;
+          }
           Game.showCardAcquired(card, slot);
           slot.classList.add("epic-skill-cast");
           slot.disabled = true;
@@ -564,9 +674,17 @@
             fate_crystal: result.epicEffectResult
               ? `消耗 ${result.epicEffectResult.spentEnergy} 点能量，造成 ${result.epicEffectResult.damage} 点伤害，回复 ${result.epicEffectResult.heal} 点生命，获得 ${result.epicEffectResult.block} 点护甲。`
               : "消耗当前所有能量，根据能量触发命运水晶效果。",
-            pearl_box: "下一回合将优先抽取攻击牌；若抽到至少4张攻击牌，回复1点神力。"
+      pearl_box: "下一回合将优先抽取攻击牌；若抽到至少4张攻击牌，回复1点神力。"
+            ,
+            trample: result.epicEffectResult
+              ? `破坏 ${result.epicEffectResult.totalArmorDestroyed} 点护甲并造成等量伤害。${result.epicEffectResult.backlash > 0 ? `护甲损耗不足，自己受到 ${result.epicEffectResult.backlash} 点伤害。` : `护甲损耗充足，获得 ${result.epicEffectResult.bonusArmor} 点护甲。`}`
+              : "破坏双方护甲，并按破坏护甲总值造成伤害。",
+            spring_flow: "本回合治疗卡不消耗能量，治疗会转化为护甲。",
+            arrogance: result.epicEffectResult
+              ? `清除负面状态，本场能量-1，并开启两段攻击窗口：${result.epicEffectResult.bonusQueue.join(" / ")}。`
+              : "清除负面状态并开启本回合爆发窗口。"
           };
-          Game.ui.message.textContent = `史诗技能发动：${card.name}，消耗 ${cost} 点神力。${effectMessages[result.skillId] || ""}`;
+          Game.ui.message.textContent = `史诗技能发动：${card.name}，消耗 ${result.godCost ?? cost} 点神力。${effectMessages[result.skillId] || ""}`;
           if (result.phaseTransition) {
             Game.playBossPhaseTransitionEffect?.(result.phaseTransition);
             Game.playStatusApplyEffects(["stun"]);
@@ -584,13 +702,18 @@
       const ui = Game.ui;
       if (!ui.epicSkillStatusList) return;
       ui.epicSkillStatusList.innerHTML = "";
-      (Game.state.epicCards || []).forEach(card => {
+      this.ensureSlots();
+      (Game.state.epicSlots || []).filter(Boolean).forEach(card => {
         const skillStatus = this.status(card);
         const item = document.createElement("span");
         item.className = `epic-skill-status ${skillStatus.key}`;
         item.textContent = `${card.name}：${skillStatus.label}`;
         ui.epicSkillStatusList.appendChild(item);
       });
+      if ((Game.state.epicSlots || []).filter(Boolean).length === 0) {
+        ui.epicSkillStatusList.textContent = this.isDepleted() ? "史诗卡已用尽" : "暂无可用史诗技能";
+        return;
+      }
       if ((Game.state.epicCards || []).length === 0) {
         ui.epicSkillStatusList.textContent = "暂无史诗技能";
       }
@@ -699,7 +822,7 @@
 
   Game.totalDeckSize = function () {
     const state = Game.state;
-    return state.deck.length + state.hand.length + state.discardPile.length + (state.usedPile?.length || 0);
+    return state.deck.length + state.hand.length + state.discardPile.length;
   };
 
   Game.isDeckOverloaded = function () {
@@ -749,7 +872,9 @@
 
   Game.renderFatigueDamage = function () {
     const shuffleCount = Math.max(0, Game.state.shuffleCount || 0);
-    return Math.max(0, 3 * shuffleCount - 3);
+    if (shuffleCount <= 0) return 0;
+    if (shuffleCount >= 5) return 10;
+    return shuffleCount;
   };
 
   Game.syncPressureState = function () {
@@ -759,7 +884,12 @@
     state.pressureLevel = shuffleCount;
     state.fatigueDamage = fatigueDamage;
     state.pressureTurnDamage = state.battleState === "playing" ? fatigueDamage : 0;
-    return { pressureLevel: state.pressureLevel, shuffleCount, fatigueDamage };
+    return {
+      pressureLevel: state.pressureLevel,
+      shuffleCount,
+      fatigueDamage,
+      energyPenaltyApplied: Boolean(state.pressureEnergyPenaltyApplied)
+    };
   };
 
   Game.updatePressureUI = function () {
@@ -769,6 +899,7 @@
     if (ui.battlePressureLevel) ui.battlePressureLevel.textContent = pressure.pressureLevel;
     if (ui.battleShuffleCount) ui.battleShuffleCount.textContent = pressure.shuffleCount;
     if (ui.battleFatigueDamage) ui.battleFatigueDamage.textContent = pressure.fatigueDamage;
+    if (ui.battleEnergyPenalty) ui.battleEnergyPenalty.textContent = pressure.energyPenaltyApplied ? "已触发" : "未触发";
     if (ui.hudPressure) ui.hudPressure.textContent = pressure.pressureLevel;
     if (ui.hudShuffle) ui.hudShuffle.textContent = pressure.shuffleCount;
     if (ui.hudShuffleDamage) ui.hudShuffleDamage.textContent = pressure.fatigueDamage;
@@ -1027,6 +1158,14 @@
     const healedAmount = Math.min(amount, state.maxPlayerHp - state.playerHp);
     state.playerHp += healedAmount;
     Game.triggerCardEffect("heal", healedAmount, options);
+    if (healedAmount > 0 && state.springFlowActive && !options.skipSpringFlowArmor) {
+      const armorGain = Math.ceil(healedAmount / 2);
+      state.playerShield += armorGain;
+      state.lastSpringFlowArmor = armorGain;
+      Game.triggerCardEffect("block", armorGain);
+    } else {
+      state.lastSpringFlowArmor = 0;
+    }
     return healedAmount;
   };
 
@@ -1037,6 +1176,7 @@
       const actualDamage = Math.min(amount, state.enemyHp);
       state.enemyHp = Math.max(0, state.enemyHp - amount);
       Game.triggerCardEffect("attack", actualDamage);
+      Game.combatEngine?.resolveEnemyDefeat?.();
       return actualDamage;
     }
 
@@ -1085,7 +1225,8 @@
       button.className = Game.cardClass(card);
       button.innerHTML = Game.cardMarkup(card);
       const stunned = Boolean(state.statusEffects?.stun?.stack);
-      button.disabled = stunned || card.cost > state.energy;
+      const freeBySpringFlow = Boolean(state.springFlowActive && card.type === "heal");
+      button.disabled = stunned || (!freeBySpringFlow && card.cost > state.energy);
 
       if (stunned) button.title = "眩晕中，无法使用卡牌";
       else if (button.disabled) button.title = "能量不足";
@@ -1161,6 +1302,7 @@
     state.shuffleTriggeredThisTurn = false;
     state.pressureLevel = 0;
     state.pressureTurnDamage = 0;
+    state.pressureEnergyPenaltyApplied = false;
     state.nextTurnEnergyBonus = 0;
     state.nextCardEffectMultiplier = 1;
     state.attackCardsDoubleThisTurn = false;
@@ -1168,10 +1310,17 @@
     state.pearlBoxNextDraw = false;
     state.pearlBoxLastAttackDrawn = 0;
     state.pearlBoxGodPowerRestored = 0;
+    state.springFlowActive = false;
+    state.arroganceEnergyPenalty = false;
+    state.arroganceBonusQueue = [];
+    state.cardsPlayedThisTurn = 0;
     state.crimsonPactActive = false;
     state.crimsonPactLifestealReady = false;
     state.skipNextEnemyAction = false;
     state.epicSkillUsedThisBattle = {};
+    state.epicSlots = [];
+    state.epicSkillsSeenThisBattle = [];
+    state.epicPoolDepletedThisBattle = false;
     state.buffs = [];
     state.epicCardStatus = { nextCardDouble: false };
   };
@@ -1262,7 +1411,10 @@
     const savedEpicCards = Array.isArray(saveData.epicCards)
       ? saveData.epicCards.map(card => Game.normalizeEpicSkill(card)).filter(Boolean)
       : [];
-    const loadedEpicCards = [...savedEpicCards, ...migratedCards.epicCards].slice(0, EPIC_SLOT_LIMIT);
+    const loadedEpicCards = [...savedEpicCards, ...migratedCards.epicCards].reduce((cards, card) => {
+      if (card && !cards.some(existingCard => existingCard.id === card.id)) cards.push(card);
+      return cards;
+    }, []);
     const loadedEpicRegistry = saveData.epicRegistry && typeof saveData.epicRegistry === "object"
       ? createEpicRegistry(Object.entries(saveData.epicRegistry).filter(([, entry]) => entry?.owned).map(([id]) => id))
       : createEpicRegistry(loadedEpicCards.map(card => card.id || (card.type === "amplify" ? "echo" : card.type)));
@@ -1289,6 +1441,7 @@
       shuffleTriggeredThisTurn: false,
       pressureLevel: 0,
       pressureTurnDamage: 0,
+      pressureEnergyPenaltyApplied: false,
       statusEffects: Game.combatEngine?.StatusLayer?.createEmpty ? Game.combatEngine.StatusLayer.createEmpty() : undefined,
       statusTickResult: null,
       nextCardEffectMultiplier: saveData.nextCardEffectMultiplier === 2 ? 2 : 1,
@@ -1297,6 +1450,10 @@
       pearlBoxNextDraw: false,
       pearlBoxLastAttackDrawn: 0,
       pearlBoxGodPowerRestored: 0,
+      springFlowActive: false,
+      arroganceEnergyPenalty: false,
+      arroganceBonusQueue: [],
+      cardsPlayedThisTurn: 0,
       crimsonPactActive: false,
       crimsonPactLifestealReady: false,
       skipNextEnemyAction: false,
@@ -1305,6 +1462,9 @@
       epicCardStatus: saveData.nextCardEffectMultiplier === 2 ? { nextCardDouble: true } : { nextCardDouble: false },
       epicRegistry: loadedEpicRegistry,
       epicCards: loadedEpicCards,
+      epicSlots: [],
+      epicSkillsSeenThisBattle: [],
+      epicPoolDepletedThisBattle: false,
       initialEpicOptions: [],
       initialEpicSelected: loadedEpicCards.length > 0,
       epicPurchasedThisRun: Boolean(saveData.epicPurchasedThisRun),
@@ -1405,6 +1565,7 @@
       shuffleTriggeredThisTurn: false,
       pressureLevel: 0,
       pressureTurnDamage: 0,
+      pressureEnergyPenaltyApplied: false,
       statusEffects: Game.combatEngine?.StatusLayer?.createEmpty ? Game.combatEngine.StatusLayer.createEmpty() : {
         bleed: { stack: 0, duration: 0, stacks: [] },
         poison: { stack: 0, duration: 0, stacks: [] },
@@ -1419,6 +1580,10 @@
       pearlBoxNextDraw: false,
       pearlBoxLastAttackDrawn: 0,
       pearlBoxGodPowerRestored: 0,
+      springFlowActive: false,
+      arroganceEnergyPenalty: false,
+      arroganceBonusQueue: [],
+      cardsPlayedThisTurn: 0,
       crimsonPactActive: false,
       crimsonPactLifestealReady: false,
       skipNextEnemyAction: false,
@@ -1427,6 +1592,9 @@
       epicCardStatus: { nextCardDouble: false },
       epicRegistry: createEpicRegistry([]),
       epicCards: [],
+      epicSlots: [],
+      epicSkillsSeenThisBattle: [],
+      epicPoolDepletedThisBattle: false,
       initialEpicOptions: [],
       initialEpicSelected: false,
       epicPurchasedThisRun: false,
@@ -1443,6 +1611,7 @@
       shopOpen: false,
       forcedDeckManagement: false,
       pendingBattleType: null,
+      battleCheckpoint: null,
       shopType: "normal",
       shopOffers: [],
       shopSellSelection: null,
@@ -1492,6 +1661,211 @@
 
   Game.restartGame = restartGame;
 
+  Game.reviveCost = function () {
+    return Math.ceil((Game.state.gold || 0) / 2);
+  };
+
+  Game.reviveGame = function () {
+    const state = Game.state;
+    const ui = Game.ui;
+    if (state.battleState !== "gameover") return;
+
+    const cost = Game.reviveCost();
+    state.gold = Math.max(0, (state.gold || 0) - cost);
+    state.playerHp = state.maxPlayerHp;
+    state.playerShield = Math.max(0, state.playerShield || 0);
+    state.energy = state.maxEnergy;
+    state.turnEnergyLimit = state.maxEnergy;
+    state.godPower = state.godPowerMax;
+    state.shuffleCount = 0;
+    state.shuffleTriggeredThisTurn = false;
+    state.pressureLevel = 0;
+    state.pressureTurnDamage = 0;
+    state.pressureEnergyPenaltyApplied = false;
+    state.statusEffects = Game.combatEngine?.StatusLayer?.createEmpty ? Game.combatEngine.StatusLayer.createEmpty() : {
+      bleed: { stack: 0, duration: 0, stacks: [] },
+      poison: { stack: 0, duration: 0, stacks: [] },
+      weak: { stack: 0, duration: 0 },
+      confuse: { stack: 0, duration: 0 },
+      stun: { stack: 0, duration: 0 }
+    };
+    state.statusTickResult = null;
+    state.nextCardEffectMultiplier = 1;
+    state.attackCardsDoubleThisTurn = false;
+    state.echoFreeCardsThisTurn = false;
+    state.pearlBoxNextDraw = false;
+    state.springFlowActive = false;
+    state.arroganceEnergyPenalty = false;
+    state.arroganceBonusQueue = [];
+    state.cardsPlayedThisTurn = 0;
+    state.crimsonPactActive = false;
+    state.crimsonPactLifestealReady = false;
+    state.skipNextEnemyAction = false;
+    state.epicSkillUsedThisBattle = {};
+    state.epicSlots = [];
+    state.epicSkillsSeenThisBattle = [];
+    state.epicPoolDepletedThisBattle = false;
+    state.buffs = [];
+    state.epicCardStatus = { nextCardDouble: false };
+    state.hand = [];
+    state.discardPile = [];
+    state.usedPile = [];
+    state.usedCards = [];
+    state.enemy = null;
+    state.enemyHp = 0;
+    state.enemyArmor = 0;
+    state.enemyIntent = null;
+    state.nodeInProgress = false;
+    state.pendingBattleType = null;
+    state.gameState = "map";
+    state.battleState = "map";
+
+    ui.gameoverPanel.hidden = true;
+    ui.battleScreen.hidden = true;
+    ui.rewardPanel.hidden = true;
+    ui.shopPanel.hidden = true;
+    ui.pharmacyPanel.hidden = true;
+    ui.arcanePanel.hidden = true;
+    ui.handArea.hidden = false;
+    ui.endTurn.hidden = false;
+    ui.gameRoot.hidden = false;
+
+    Game.renderHand();
+    Game.map.show(`复活成功：消耗 ${cost} 金币，生命恢复至 ${state.playerHp}/${state.maxPlayerHp}。请选择下一步路线。`);
+    Game.updateDisplay();
+  };
+
+  Game.createBattleCheckpoint = function () {
+    const state = Game.state;
+    const clone = value => JSON.parse(JSON.stringify(value));
+    state.battleCheckpoint = {
+      mapStages: clone(state.mapStages || []),
+      activeMapNodeId: state.activeMapNodeId,
+      mapLevel: state.mapLevel,
+      nodeInProgress: state.nodeInProgress,
+      bossDefeated: state.bossDefeated,
+      completedBattles: state.completedBattles,
+      battleNumber: state.battleNumber,
+      deck: clone(state.deck || []),
+      hand: clone(state.hand || []),
+      discardPile: clone(state.discardPile || []),
+      usedPile: clone(state.usedPile || []),
+      epicCards: clone(state.epicCards || []),
+      epicRegistry: clone(Game.ensureEpicRegistry()),
+      epicPurchasedThisRun: state.epicPurchasedThisRun,
+      energySurgeObtained: state.energySurgeObtained,
+      gold: state.gold,
+      playerHp: state.playerHp,
+      maxPlayerHp: state.maxPlayerHp,
+      playerShield: state.playerShield,
+      godPower: state.godPower,
+      godPowerMax: state.godPowerMax,
+      maxEnergy: state.maxEnergy,
+      energy: state.energy,
+      turnEnergyLimit: state.turnEnergyLimit,
+      nextTurnEnergyBonus: state.nextTurnEnergyBonus,
+      shuffleCount: state.shuffleCount,
+      pressureLevel: state.pressureLevel,
+      pressureTurnDamage: state.pressureTurnDamage,
+      pressureEnergyPenaltyApplied: state.pressureEnergyPenaltyApplied,
+      buffs: clone(state.buffs || []),
+      statusEffects: clone(state.statusEffects || {}),
+      currentNodeType: state.currentNodeType,
+      currentNodeTypeBeforeBattle: state.currentNodeType
+    };
+  };
+
+  Game.rollbackToBattleCheckpoint = function () {
+    const state = Game.state;
+    const ui = Game.ui;
+    const checkpoint = state.battleCheckpoint;
+    if (!checkpoint) return false;
+    const clone = value => JSON.parse(JSON.stringify(value));
+
+    Object.assign(state, {
+      mapStages: clone(checkpoint.mapStages),
+      activeMapNodeId: checkpoint.activeMapNodeId,
+      mapLevel: checkpoint.mapLevel,
+      nodeInProgress: false,
+      bossDefeated: checkpoint.bossDefeated,
+      completedBattles: checkpoint.completedBattles,
+      battleNumber: checkpoint.battleNumber,
+      deck: clone(checkpoint.deck),
+      hand: clone(checkpoint.hand),
+      discardPile: clone(checkpoint.discardPile),
+      usedPile: clone(checkpoint.usedPile),
+      usedCards: [],
+      epicCards: clone(checkpoint.epicCards),
+      epicRegistry: clone(checkpoint.epicRegistry),
+      epicPurchasedThisRun: checkpoint.epicPurchasedThisRun,
+      energySurgeObtained: checkpoint.energySurgeObtained,
+      gold: checkpoint.gold,
+      playerHp: checkpoint.playerHp,
+      maxPlayerHp: checkpoint.maxPlayerHp,
+      playerShield: checkpoint.playerShield,
+      godPower: checkpoint.godPower,
+      godPowerMax: checkpoint.godPowerMax,
+      maxEnergy: checkpoint.maxEnergy,
+      energy: checkpoint.energy,
+      turnEnergyLimit: checkpoint.turnEnergyLimit,
+      nextTurnEnergyBonus: checkpoint.nextTurnEnergyBonus,
+      shuffleCount: checkpoint.shuffleCount,
+      shuffleTriggeredThisTurn: false,
+      pressureLevel: checkpoint.pressureLevel,
+      pressureTurnDamage: checkpoint.pressureTurnDamage,
+      pressureEnergyPenaltyApplied: checkpoint.pressureEnergyPenaltyApplied,
+      buffs: clone(checkpoint.buffs),
+      statusEffects: clone(checkpoint.statusEffects),
+      statusTickResult: null,
+      nextCardEffectMultiplier: 1,
+      attackCardsDoubleThisTurn: false,
+      echoFreeCardsThisTurn: false,
+      pearlBoxNextDraw: false,
+      pearlBoxLastAttackDrawn: 0,
+      pearlBoxGodPowerRestored: 0,
+      springFlowActive: false,
+      arroganceEnergyPenalty: false,
+      arroganceBonusQueue: [],
+      cardsPlayedThisTurn: 0,
+      crimsonPactActive: false,
+      crimsonPactLifestealReady: false,
+      skipNextEnemyAction: false,
+      epicSkillUsedThisBattle: {},
+      epicSlots: [],
+      epicSkillsSeenThisBattle: [],
+      epicPoolDepletedThisBattle: false,
+      enemy: null,
+      enemyHp: 0,
+      enemyArmor: 0,
+      enemyIntent: null,
+      battleState: "map",
+      gameState: "map",
+      currentNodeType: checkpoint.currentNodeTypeBeforeBattle || "battle",
+      pendingBattleType: null,
+      shopOpen: false,
+      forcedDeckManagement: false,
+      battleCheckpoint: null
+    });
+
+    ui.gameoverPanel.hidden = true;
+    ui.battleScreen.hidden = true;
+    ui.rewardPanel.hidden = true;
+    ui.shopPanel.hidden = true;
+    ui.pharmacyPanel.hidden = true;
+    ui.arcanePanel.hidden = true;
+    ui.mapPanel.hidden = false;
+    ui.gameRoot.hidden = false;
+    ui.handArea.hidden = false;
+    ui.endTurn.hidden = false;
+    if (ui.mapMessage) ui.mapMessage.textContent = "战斗失败：已回滚到进入战斗前的检查点。请选择是否重新挑战该路线。";
+
+    Game.deckSystem.consolidateDeck();
+    Game.renderHand();
+    Game.map.render();
+    Game.updateDisplay();
+    return true;
+  };
+
   Game.startGame = function () {
     const state = Game.state;
     if (state.gameState !== "start") return;
@@ -1516,6 +1890,7 @@
   Game.ui.arcaneReforge.addEventListener("click", Game.arcane.showReforgeMode);
   Game.ui.leaveArcane.addEventListener("click", Game.arcane.leave);
   Game.ui.restartGame.addEventListener("click", restartGame);
+  Game.ui.reviveGame?.addEventListener("click", Game.reviveGame);
   Game.ui.claimBossReward.addEventListener("click", Game.battle.claimBossReward);
   Game.ui.startGame.addEventListener("click", Game.startGame);
   Game.ui.continueChapter.addEventListener("click", Game.continueChapter);

@@ -67,8 +67,9 @@
             <div><span aria-hidden="true">⚠️</span> 战斗压力：<strong id="battle-pressure-level">0</strong>级</div>
             <div><span aria-hidden="true">🔄</span> 洗牌次数：<strong id="battle-shuffle-count">0</strong></div>
             <div><span aria-hidden="true">💀</span> 每回合伤害：<strong id="battle-fatigue-damage">0</strong>点</div>
+            <div><span aria-hidden="true">⚡</span> 能量削减：<strong id="battle-energy-penalty">未触发</strong></div>
             <span class="pressure-tooltip" role="tooltip">
-              战斗压力来自洗牌次数；洗牌越多，每回合疲劳伤害越高。
+              压力等级等于洗牌次数；1~4级分别造成1~4点每回合伤害，5级及以上造成10点。压力达到2级时，本场战斗最大能量-1。
             </span>
           </div>
         </article>
@@ -91,7 +92,6 @@
           <span>卡组总数：<strong id="collection-count">50</strong></span>
           <span>抽牌堆：<strong id="deck-count">50</strong></span>
           <span>弃牌堆：<strong id="discard-count">0</strong></span>
-          <span>已耗尽区：<strong id="used-count">0</strong></span>
         </div>
         <div id="hand"></div>
       </section>
@@ -214,8 +214,12 @@
         <p>本局到达回合：<strong id="gameover-turn">1</strong></p>
         <p>击败敌人数量：<strong id="gameover-kills">0</strong></p>
         <p>地图进度：<strong id="gameover-progress">第 1 / 6 层</strong></p>
+        <p>复活消耗金币：<strong id="revive-cost">0</strong></p>
       </div>
-      <button id="restart-game" type="button">重新开始</button>
+      <div class="death-choice-actions">
+        <button id="restart-game" type="button">重新挑战</button>
+        <button id="revive-game" type="button">复活</button>
+      </div>
     </section>
   </main>
 
@@ -234,8 +238,8 @@
       <span class="hud-tooltip" role="tooltip">
         <strong>⚠️ 战斗压力</strong>
         <span>压力等级等于本场战斗洗牌次数。</span>
-        <span>每回合疲劳伤害 = 3 × 洗牌次数 - 3，最低为0。</span>
-        <span>洗牌越多，后续回合压力越高。</span>
+        <span>1~4级分别造成1~4点每回合伤害；5级及以上造成10点。</span>
+        <span>压力达到2级时，本场战斗最大能量-1，仅触发一次。</span>
       </span>
     </div>
     <div class="hud-divider" aria-hidden="true"></div>
@@ -255,15 +259,15 @@
         </article>
         <article>
           <h3>卡牌系统</h3>
-          <p>每张卡每场战斗只能使用一次；卡组上限50张；战斗结束后卡牌重置。</p>
+          <p>每回合从抽牌堆抽4张；使用的卡和回合结束未使用的手牌都会进入弃牌堆；抽牌堆不足时洗弃牌堆。</p>
         </article>
         <article>
           <h3>神力系统</h3>
-          <p>史诗卡消耗神力；每场战斗刷新神力；不消耗普通能量。</p>
+          <p>史诗技能消耗神力；每场战斗刷新神力；战斗内拥有3个史诗槽位，使用后会从已拥有史诗池补给未出现过的新技能。</p>
         </article>
         <article>
           <h3>战斗压力系统</h3>
-          <p>压力等级等于本场战斗洗牌次数；每回合疲劳伤害 = 3 × 洗牌次数 - 3，最低为0。</p>
+          <p>压力等级等于本场战斗洗牌次数；1~4级分别造成1~4点每回合伤害，5级及以上造成10点；压力达到2级时本场战斗最大能量-1。</p>
         </article>
         <article>
           <h3>状态系统</h3>
