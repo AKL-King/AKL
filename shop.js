@@ -17,43 +17,72 @@
     return state.chapter > 1 || state.mapLevel >= 7 ? "advanced" : "normal";
   }
 
+  function initShopItems(shopType = currentShopType(), options = {}) {
+    const state = Game.state;
+    const forced = Boolean(options.forced || state.forcedDeckManagement);
+    const isAdvanced = shopType === "advanced";
+
+    state.shopType = shopType;
+    state.shopOffers = forced
+      ? []
+      : Array.from({ length: 3 }, () => ({
+        card: Game.createRandomCard(isAdvanced ? 0.7 : 0),
+        price: isAdvanced
+          ? Math.floor(Math.random() * 36) + 45
+          : Math.floor(Math.random() * 16) + 20,
+        sold: false
+      }));
+
+    return state.shopOffers;
+  }
+
   function open(shopType = currentShopType(), options = {}) {
     const state = Game.state;
     const ui = Game.ui;
     const forced = Boolean(options.forced || state.forcedDeckManagement);
-    const isAdvanced = shopType === "advanced";
+
     if (!canOpen({ forced })) return;
 
     state.shopOpen = true;
     state.forcedDeckManagement = forced;
-    state.shopType = shopType;
     state.shopSellSelection = null;
+    state.previousShopGameState = state.gameState;
+    state.previousShopBattleState = state.battleState;
+    state.gameState = "shop";
+    state.battleState = "shop";
+
+    initShopItems(shopType, { forced });
+    renderShopUI();
+    bindShopEvents();
+
+    ui.shopPanel.hidden = false;
+    Game.updateDisplay();
+  }
+
+  function renderShopUI() {
+    const state = Game.state;
+    const ui = Game.ui;
+    const forced = Boolean(state.forcedDeckManagement);
+    const isAdvanced = state.shopType === "advanced";
+
     ui.shopPanel.hidden = false;
     ui.leaveShop.disabled = forced;
     ui.deckOverloadPanel.hidden = !forced;
     if (forced) ui.deckOverloadCount.textContent = Game.totalDeckSize();
+
     ui.shopTitle.textContent = forced ? "卡组管理" : isAdvanced ? "高级商店" : "云游商人";
     ui.shopMessage.textContent = forced
       ? `Deck Overloaded：当前 ${Game.totalDeckSize()} / ${Game.maxDeckSize}。请出售卡牌至50张或以下。`
       : isAdvanced
-      ? "这里出售更多稀有强化卡，也可以出售卡牌换取金币。"
-      : "低价基础卡牌适合补强，也可以出售卡牌换取金币。";
+        ? "高级商店出售更高稀有度的卡牌，也可以出售卡牌换取金币。"
+        : "购买卡牌补强卡组，也可以出售卡牌换取金币。";
 
-    state.shopOffers = forced ? [] : Array.from({ length: 3 }, () => ({
-      card: Game.createRandomCard(isAdvanced ? 0.7 : 0),
-      price: isAdvanced
-        ? Math.floor(Math.random() * 36) + 45
-        : Math.floor(Math.random() * 16) + 20,
-      sold: false
-    }));
-
-    Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
-    render();
-    Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
-    Game.updateDisplay();
+    renderShopItems();
+    renderEpicOffer();
+    renderSellOptions();
   }
 
-  function render() {
+  function renderShopItems() {
     const state = Game.state;
     const ui = Game.ui;
     ui.shopOptions.innerHTML = "";
@@ -62,20 +91,55 @@
     if (state.forcedDeckManagement) {
       ui.shopOptions.textContent = "卡组过载期间无法购买卡牌，请先出售多余卡牌。";
       if (ui.epicShopSlot) ui.epicShopSlot.textContent = "卡组过载期间无法购买史诗卡。";
+      return;
+    }
+
+    if (!Array.isArray(state.shopOffers) || state.shopOffers.length === 0) {
+      ui.shopOptions.textContent = "商人暂时没有可出售的卡牌。";
+      return;
     }
 
     state.shopOffers.forEach((offer, index) => {
       const button = document.createElement("button");
       button.type = "button";
       button.className = Game.cardClass(offer.card);
+      button.dataset.shopAction = "buy-card";
+      button.dataset.offerIndex = String(index);
       button.innerHTML = Game.cardMarkup(offer.card, { price: offer.price });
       button.disabled = offer.sold || state.gold < offer.price;
-      button.addEventListener("click", () => buyCard(index, button));
+      button.title = offer.sold ? "已售出" : state.gold < offer.price ? "金币不足" : "购买这张卡";
       ui.shopOptions.appendChild(button);
     });
+  }
 
-    renderEpicOffer();
-    renderSellOptions();
+  function bindShopEvents() {
+    const ui = Game.ui;
+
+    if (ui.shopOptions) {
+      ui.shopOptions.onclick = event => {
+        const button = event.target.closest("[data-shop-action='buy-card']");
+        if (!button) return;
+        buyCard(Number(button.dataset.offerIndex), button);
+      };
+    }
+
+    if (ui.epicShopSlot) {
+      ui.epicShopSlot.onclick = event => {
+        const button = event.target.closest("[data-shop-action='buy-epic']");
+        if (!button) return;
+        const state = Game.state;
+        const card = state.currentEpicShopOffer;
+        buyEpicCard(card, Number(button.dataset.price), button);
+      };
+    }
+
+    if (ui.sellOptions) {
+      ui.sellOptions.onclick = event => {
+        const button = event.target.closest("[data-sell-index]");
+        if (!button) return;
+        selectSellCard(Number(button.dataset.sellIndex));
+      };
+    }
   }
 
   function epicPrice() {
@@ -94,6 +158,7 @@
 
     const price = epicPrice();
     const card = Game.createEpicReward();
+    state.currentEpicShopOffer = card;
     const wrapper = document.createElement("div");
     wrapper.className = "epic-shop-offer";
     const guaranteedBeforeBoss = shouldGuaranteeEpicBeforeFirstBoss();
@@ -103,7 +168,7 @@
       wrapper.innerHTML = `
         <div class="${Game.cardClass(displayCard)} shop-epic-card">${Game.cardMarkup(displayCard, { price })}</div>
         <div class="epic-sold-out">SOLD OUT</div>
-        <p>Run ${state.runIndex || state.chapter || 1} 已购买史诗卡，下一轮回自动补货。</p>
+        <p>Run ${state.runIndex || state.chapter || 1} 已购买史诗技能，下一轮回自动补货。</p>
       `;
       ui.epicShopSlot.appendChild(wrapper);
       return;
@@ -112,17 +177,7 @@
     if (!card) {
       wrapper.innerHTML = `
         <div class="epic-sold-out">ALL OWNED</div>
-        <p>所有史诗技能都已被登记为 owned，本局不会重复刷新。</p>
-      `;
-      ui.epicShopSlot.appendChild(wrapper);
-      return;
-    }
-
-    if (false && (state.epicCards?.length || 0) >= Game.epicSlotLimit) {
-      wrapper.innerHTML = `
-        <div class="${Game.cardClass(card)} shop-epic-card">${Game.cardMarkup(card, { price })}</div>
-        <div class="epic-sold-out">SLOTS FULL</div>
-        <p>Slot 4 / Slot 5 已满，史诗卡不会进入普通卡组。</p>
+        <p>所有史诗技能都已获得，本局不会重复刷新。</p>
       `;
       ui.epicShopSlot.appendChild(wrapper);
       return;
@@ -131,9 +186,11 @@
     const button = document.createElement("button");
     button.type = "button";
     button.className = `${Game.cardClass(card)} shop-epic-card`;
+    button.dataset.shopAction = "buy-epic";
+    button.dataset.price = String(price);
     button.innerHTML = Game.cardMarkup(card, { price });
     button.disabled = state.gold < price;
-    button.addEventListener("click", () => buyEpicCard(card, price, button));
+    button.title = state.gold < price ? "金币不足" : "购买史诗技能";
     wrapper.appendChild(button);
 
     const meta = document.createElement("p");
@@ -148,16 +205,14 @@
     const state = Game.state;
     if (!state.shopOpen || state.forcedDeckManagement || state.epicPurchasedThisRun || state.gold < price) return;
     if (!card || Game.isEpicOwned(card.id || (card.type === "amplify" ? "echo" : card.type))) return;
-    if (false && (state.epicCards?.length || 0) >= Game.epicSlotLimit) return;
 
     state.gold -= price;
     const added = Game.addEpicCard(card);
     if (!added) return;
     state.epicPurchasedThisRun = true;
+    state.currentEpicShopOffer = null;
     Game.showCardAcquired(card, sourceElement);
-    Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
-    Game.ui.shopMessage.textContent = `史诗卡购买成功：${card.name} 已进入 Slot 4 / Slot 5，不进入普通卡组。本轮回史诗栏已售罄。`;
-    render();
+    renderShopUI();
     Game.ui.shopMessage.textContent = `史诗技能购买成功：${card.name} 已加入史诗技能池，不进入普通卡组。本轮回史诗栏已售罄。`;
     Game.updateDisplay();
   }
@@ -172,10 +227,10 @@
     state.deck.push({ ...offer.card });
     Game.showCardAcquired(offer.card, sourceElement);
     offer.sold = true;
+    renderShopUI();
     Game.ui.shopMessage.textContent = Game.isDeckOverloaded()
-      ? `购买成功：${offer.card.name}已加入卡组。当前 ${Game.totalDeckSize()} / ${Game.maxDeckSize}，卡组已过载，下次战斗前必须整理。`
-      : `购买成功：${offer.card.name}已加入卡组。`;
-    render();
+      ? `购买成功：${offer.card.name} 已加入卡组。当前 ${Game.totalDeckSize()} / ${Game.maxDeckSize}，卡组已过载，下次战斗前必须整理。`
+      : `购买成功：${offer.card.name} 已加入卡组。`;
     Game.updateDisplay();
   }
 
@@ -197,9 +252,9 @@
       const rarityLabel = Game.rarities[card.rarity]?.label || "普通";
       const button = document.createElement("button");
       button.type = "button";
+      button.dataset.sellIndex = String(index);
       button.className = `sell-card ${card.rarity}${state.shopSellSelection === index ? " selected" : ""}`;
       button.innerHTML = `<strong>${card.name}</strong><span>${card.type} · ${rarityLabel}</span><small>出售：${sellPrice} 金币</small>`;
-      button.addEventListener("click", () => selectSellCard(index));
       container.appendChild(button);
     });
 
@@ -242,10 +297,10 @@
     if (state.forcedDeckManagement && Game.ui.deckOverloadCount) {
       Game.ui.deckOverloadCount.textContent = Game.totalDeckSize();
     }
+    renderShopUI();
     Game.ui.shopMessage.textContent = state.forcedDeckManagement
-      ? `已出售${soldCard.name}，获得 ${sellPrice} 金币。当前 ${Game.totalDeckSize()} / ${Game.maxDeckSize}。`
-      : `已出售${soldCard.name}，获得 ${sellPrice} 金币。`;
-    render();
+      ? `已出售 ${soldCard.name}，获得 ${sellPrice} 金币。当前 ${Game.totalDeckSize()} / ${Game.maxDeckSize}。`
+      : `已出售 ${soldCard.name}，获得 ${sellPrice} 金币。`;
     Game.updateDisplay();
     Game.tryContinuePendingBattle();
   }
@@ -269,6 +324,11 @@
 
     Game.ui.shopPanel.hidden = true;
     state.shopOpen = false;
+    state.gameState = state.previousShopGameState || "map";
+    state.battleState = state.previousShopBattleState || "map";
+    state.previousShopGameState = null;
+    state.previousShopBattleState = null;
+    state.currentEpicShopOffer = null;
     if (!Game.isDeckOverloaded()) {
       state.forcedDeckManagement = false;
       state.pendingBattleType = null;
@@ -281,5 +341,15 @@
     Game.updateDisplay();
   }
 
-  Game.shop = { SELL_PRICES, canOpen, open, confirmSell, cancelSell, leave };
+  Game.shop = {
+    SELL_PRICES,
+    canOpen,
+    open,
+    initShopItems,
+    renderShopUI,
+    bindShopEvents,
+    confirmSell,
+    cancelSell,
+    leave
+  };
 })();
